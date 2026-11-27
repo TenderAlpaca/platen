@@ -3,7 +3,7 @@
 // carriage position are all derived by replaying events through `step`.
 
 import { hash32, clamp, mulberry32 } from './util.js';
-import { machineById, fontSizeFor, PAPER_SIZES, PAPERS, composeAccent, isSpacingAccent, DEFAULT_MACHINE, togglesFor, propWidth, RIBBONS } from './profiles.js';
+import { machineById, fontSizeFor, PAPER_SIZES, PAPERS, composeAccent, isSpacingAccent, DEFAULT_MACHINE, togglesFor, propWidth, RIBBONS, STAMP_INKS, STAMP_STYLES } from './profiles.js';
 
 export const SCHEMA_VERSION = 1;
 export const LINE_PT = 12;
@@ -32,7 +32,7 @@ export const DEFAULT_SETTINGS = {
 // ── Encoding: compact tuples for storage ───────────────────────────────
 const KINDS = ['strike', 'space', 'back', 'return', 'tab', 'marginRelease', 'platen', 'moveTo', 'correct',
   'jam', 'unjam', 'machine', 'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'undo', 'config',
-  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw'];
+  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact'];
 /** Marks left by things on the desk: coffee rings and drops, a splash, inky thumbprints, a fountain-pen blot. */
 export const STAINS = ['ring', 'drop', 'splash', 'thumb', 'blot'];
 export const DRAW_TOOLS = ['pencil', 'pen'];
@@ -68,6 +68,8 @@ export function encodeEvent(e) {
       }
       return [e.t, c, e.tool, d];
     }
+    case 'stamp': return [e.t, c, e.st, e.lines.join('\n'), e.c, r10(e.x), r10(e.y), Math.round((e.a || 0) * 1000), Math.round((e.sz ?? 1) * 100), e.seed >>> 0];
+    case 'redact': return [e.t, c, e.st, e.r.map(r10), e.seed >>> 0];
     default: return [e.t, c];
   }
 }
@@ -101,6 +103,8 @@ export function decodeEvent(a) {
       for (let i = 0; i + 1 < d.length; i += 2) { x += d[i]; y += d[i + 1]; pts.push(x / 10, y / 10); }
       return { t, k, tool: a[2], pts };
     }
+    case 'stamp': return { t, k, st: a[2], lines: String(a[3] ?? '').split('\n'), c: a[4], x: a[5] / 10, y: a[6] / 10, a: a[7] / 1000, sz: a[8] / 100, seed: a[9] >>> 0 };
+    case 'redact': return { t, k, st: a[2], r: (Array.isArray(a[3]) ? a[3] : []).map((v) => v / 10), seed: a[4] >>> 0 };
     default: return { t, k };
   }
 }
@@ -114,9 +118,18 @@ export function migrateDoc(doc) {
 }
 
 const UNDOABLE = new Set(['strike', 'space', 'back', 'return', 'tab', 'platen', 'moveTo', 'correct', 'machine',
-  'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw']);
+  'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact']);
 /** Marks that aren't type: they sit on the paper but never on a line of text. */
-const isPropMark = (mk) => mk.k === 'st' || mk.k === 'd';
+const isPropMark = (mk) => mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd';
+export const REDACT_STYLES = ['marker', 'tape'];
+
+/** A generous box around a stamp (any rotation), from its wording and size. */
+export function stampExtent(lines, sz) {
+  const F = 19 * sz;
+  const n = Math.max(...lines.map((l) => (l === '@date' ? 11 : l.length)), 1);
+  const w = n * F * 0.74 + F * 1.9, h = lines.length * F * 1.15 + F * 1.3;
+  return Math.hypot(w, h) / 2 + 6;
+}
 
 // ── Document creation ──────────────────────────────────────────────────
 
@@ -426,6 +439,33 @@ export function step(S, ev, docSeed) {
       const mark = { k: 'st', i: pg.marks.length, s: ev.s, x: ev.x, y: ev.y, r: Math.min(ev.r, 200), a: ev.a || 0, v: clamp(ev.v ?? 1, 0, 1), seed: ev.seed >>> 0, t: ev.t };
       // Inky fingers carry the colour of the ribbon just fitted.
       if (ev.s === 'thumb') mark.rb = S.spool[S.m] || 'black';
+      pg.marks.push(mark);
+      fx.mark = mark; fx.page = S.page;
+      break;
+    }
+    case 'stamp': {
+      const pg = S.pages[S.page];
+      const lines = Array.isArray(ev.lines) ? ev.lines.map((l) => String(l).slice(0, 40)).filter((l) => l.length).slice(0, 3) : [];
+      if (!pg || !lines.length || !STAMP_STYLES.includes(ev.st) || !STAMP_INKS[ev.c] || !Number.isFinite(ev.x) || !Number.isFinite(ev.y)) { fx.noop = true; break; }
+      // Rounded as they're stored, so a reloaded document is identical to the live one.
+      const sz = clamp(Math.round((ev.sz ?? 1) * 100) / 100, 0.3, 2.5);
+      const x = Math.round(ev.x * 10) / 10, y = Math.round(ev.y * 10) / 10, a = Math.round((ev.a || 0) * 1000) / 1000;
+      const e = stampExtent(lines, sz);
+      const mark = { k: 'sp', i: pg.marks.length, st: ev.st, lines, c: ev.c, x, y, a, sz, seed: ev.seed >>> 0, t: ev.t,
+        bb: { x: x - e, y: y - e, w: e * 2, h: e * 2 } };
+      pg.marks.push(mark);
+      fx.mark = mark; fx.page = S.page;
+      break;
+    }
+    case 'redact': {
+      const pg = S.pages[S.page];
+      const r = Array.isArray(ev.r) ? ev.r.map((v) => Math.round(v * 10) / 10) : null;
+      if (!pg || !REDACT_STYLES.includes(ev.st) || !r || !r.length || r.length % 4 || r.length > 400 || !r.every(Number.isFinite)) { fx.noop = true; break; }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < r.length; i += 4) { x0 = Math.min(x0, r[i]); y0 = Math.min(y0, r[i + 1]); x1 = Math.max(x1, r[i + 2]); y1 = Math.max(y1, r[i + 3]); }
+      const pad = 3;
+      const mark = { k: 'rd', i: pg.marks.length, st: ev.st, r, x: r[0], y: r[1], seed: ev.seed >>> 0, t: ev.t,
+        bb: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 } };
       pg.marks.push(mark);
       fx.mark = mark; fx.page = S.page;
       break;
@@ -761,7 +801,17 @@ export function pageText(pg, leftMarginPt = 0) {
   const lc = 0;
   const out = [];
   let prevY = null;
+  // Redaction bars: whatever sits under them never comes out as text.
+  const reds = [];
+  for (const mk of pg.marks) if (mk.k === 'rd') for (let i = 0; i < mk.r.length; i += 4) reds.push(mk.r.slice(i, i + 4));
   for (const { y, row } of rows) {
+    if (reds.length) {
+      const by = y / 10;
+      for (const c of row) {
+        const cx = c.x + (c.w || 72 / (c.cpi || 10)) / 2;
+        if (reds.some((r) => by >= r[1] - 0.5 && by <= r[3] + 0.5 && cx >= r[0] && cx <= r[2])) c.ch = '█';
+      }
+    }
     if (prevY != null) {
       const gapLines = Math.round((y - prevY) / 10 / LINE_PT) - 1;
       for (let i = 0; i < gapLines; i++) out.push('');
@@ -789,6 +839,7 @@ export function pageText(pg, leftMarginPt = 0) {
         if (s.length === target) s += ch;
       }
     }
+    if (reds.length) s = s.replace(/█ +(?=█)/g, (m) => '█'.repeat(m.length));
     out.push(s.replace(/\s+$/, ''));
     prevY = y;
   }
@@ -814,7 +865,7 @@ export function countWords(text) {
 
 /** Bounding box of a mark in page points (generous: covers jitter, bleed and shadows). */
 export function markBBox(mk) {
-  if (mk.k === 'd') return mk.bb;
+  if (mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') return mk.bb;
   if (mk.k === 'st') {
     const e = mk.s === 'ring' ? mk.r * 1.08 + 10 : mk.s === 'splash' ? mk.r * 1.6 + 70 : mk.s === 'thumb' ? mk.r * 1.15 + 4
       : mk.s === 'blot' ? mk.r * 2.6 + 6 : mk.r * 3 + 6;

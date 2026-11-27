@@ -846,15 +846,36 @@ export class AudioEngine {
     this.hit(t + 0.004, { src: 'noise', filters: [['bandpass', 3300, 6]], peak: 0.2 * strength, attack: 0.0003, tau: 0.006, out });
   }
 
+  /** A rubber stamp pressed onto paper on a desk: a thump and the slap of the rubber. */
+  stamp() {
+    if (!this.canPlay(3)) return;
+    const t = this.at(0);
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'sine', freq: 115, freqTo: 70, glideTau: 0.03, peak: 0.36, attack: 0.0015, tau: 0.03, out });
+    this.hit(t, { src: 'noise', filters: [['lowpass', 900, 0.7]], peak: 0.24, attack: 0.001, tau: 0.014, out });
+    this.hit(t + 0.003, { src: 'noise', filters: [['bandpass', 1800, 1.5]], peak: 0.1, attack: 0.0006, tau: 0.008, out });
+  }
+
+  /** A strip of tape torn off the roll. */
+  tape() {
+    if (!this.canPlay(2)) return;
+    const t = this.at(0);
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'tear', rate: 1.9, filters: [['highpass', 1400, 0.7]], peak: 0.2, attack: 0.004, dur: 0.17, curve: [0.5, 1, 0.85, 0.5, 0], out });
+    this.hit(t + 0.17, { src: 'noise', filters: [['lowpass', 700, 0.7]], peak: 0.08, attack: 0.001, tau: 0.01, out });
+  }
+
   /** A pencil or nib on paper: a scratch that follows how fast you move. */
   scribble(tool) {
     if (!this.ready || this.voices + 2 > MAX_VOICES) return null;
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf; src.loop = true;
-    src.playbackRate.value = tool === 'pen' ? 0.8 : 1;
+    src.playbackRate.value = tool === 'pen' ? 0.8 : tool === 'marker' ? 0.6 : 1;
     const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass'; bp.frequency.value = tool === 'pen' ? 2400 : 4200; bp.Q.value = tool === 'pen' ? 1.2 : 0.8;
+    bp.type = 'bandpass';
+    bp.frequency.value = tool === 'pen' ? 2400 : tool === 'marker' ? 1700 : 4200;
+    bp.Q.value = tool === 'pen' ? 1.2 : tool === 'marker' ? 2.2 : 0.8;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass'; hp.frequency.value = 900;
     const g = ctx.createGain();
@@ -862,7 +883,7 @@ export class AudioEngine {
     src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(this.buses.keys);
     src.start();
     this.voices++;
-    const peak = tool === 'pen' ? 0.05 : 0.09;
+    const peak = tool === 'pen' ? 0.05 : tool === 'marker' ? 0.12 : 0.09;
     let done = false;
     return {
       move: (speed) => {

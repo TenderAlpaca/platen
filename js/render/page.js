@@ -9,7 +9,7 @@ import { PAPERS } from '../profiles.js';
 
 const TILE_PX = 1024;
 const SLICE_MS = 8;
-const MAX_SCALE = 8;
+const MAX_SCALE = 128; // px per point: enough for one letter to fill the screen
 
 function intersects(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
@@ -140,10 +140,15 @@ export class PageSurface {
     const total = nx * ny;
     const vr = this.visibleRect;
     const margin = tp * 0.6;
+    // Only the tiles on (or near) screen; zoomed far in, the page is tens of thousands of tiles.
+    let tx0 = 0, tx1 = nx - 1, ty0 = 0, ty1 = ny - 1;
+    if (total > 12 && vr) {
+      tx0 = Math.max(0, Math.floor((vr.x - margin) / tp)); tx1 = Math.min(nx - 1, Math.floor((vr.x + vr.w + margin) / tp));
+      ty0 = Math.max(0, Math.floor((vr.y - margin) / tp)); ty1 = Math.min(ny - 1, Math.floor((vr.y + vr.h + margin) / tp));
+    }
     const want = [];
-    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       const r = { x: tx * tp, y: ty * tp, w: Math.min(tp, pg.w - tx * tp), h: Math.min(tp, pg.h - ty * tp) };
-      if (total > 12 && vr && !intersects(r, { x: vr.x - margin, y: vr.y - margin, w: vr.w + margin * 2, h: vr.h + margin * 2 })) continue;
       want.push({ key: `${tx},${ty}`, r });
     }
     const keys = new Set(want.map((w) => w.key));

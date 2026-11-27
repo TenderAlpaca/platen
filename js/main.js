@@ -5,7 +5,7 @@ import { MACHINES, machineById, PRESETS, DEFAULT_MACHINE, PAPERS, togglesFor, tr
 import { createDoc, Derivation, pitchOf, baselineY, docText, countWords, markBBox, HALF_PT, livePages } from './model.js';
 import { InkEngine } from './render/ink.js';
 import { PageSurface } from './render/page.js';
-import { Camera } from './render/camera.js';
+import { Camera, ZOOM_MIN } from './render/camera.js';
 import { Hammer } from './render/hammer.js';
 import { paintDesk } from './render/desk.js';
 import { Lighting, DEFAULT_LIGHT } from './render/light.js';
@@ -27,6 +27,9 @@ import { Exporter } from './features/export.js';
 import { importFile } from './features/import.js';
 import { Stats } from './features/stats.js';
 import { Props } from './features/props.js';
+import { ZoomBar } from './ui/zoombar.js';
+import { onStampFont } from './render/marks.js';
+import { StampTray, DEFAULT_STAMP_PREFS } from './ui/stamptray.js';
 
 const $ = (s) => document.querySelector(s);
 const NON_PRESET_KEYS = ['caret', 'jamWindowMs'];
@@ -47,9 +50,13 @@ class App {
     this.hud = new Hud(this);
     this.dialogs = new Dialogs(this, $('#dialogs'));
     this.toasts = new Toasts($('#toasts'));
-    this.prefs = { autoWpm: 70, look: { desk: 'auto', light: { ...DEFAULT_LIGHT }, props: false }, looks: [] };
+    this.prefs = { autoWpm: 70, look: { desk: 'auto', light: { ...DEFAULT_LIGHT }, props: false }, looks: [], stamps: { ...DEFAULT_STAMP_PREFS, custom: [] } };
     this.lighting = new Lighting(this);
     this.props = new Props(this);
+    this.zoombar = new ZoomBar(this);
+    this.stampTray = new StampTray(this);
+    // Stamps drawn before their typeface arrived get redrawn with it.
+    onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
     this.viewPage = 0;
     this.viewCarbon = false;
     this.loading = true;
@@ -87,7 +94,7 @@ class App {
     this.scheduleSave = debounce(() => this.saveNow(), 1500);
     this.saveCam = debounce(() => this.store.saveIndexExtras({ cam: this.camState() }), 2000);
     this.savePrefs = debounce(() => this.store.savePrefs({
-      mix: this.audio.mix, autoWpm: this.prefs.autoWpm, keysHelp: this.prefs.keysHelp, look: this.prefs.look, looks: this.prefs.looks,
+      mix: this.audio.mix, autoWpm: this.prefs.autoWpm, keysHelp: this.prefs.keysHelp, look: this.prefs.look, looks: this.prefs.looks, stamps: this.prefs.stamps,
     }), 600);
   }
 
@@ -112,6 +119,10 @@ class App {
       this.prefs.look = { ...this.prefs.look, ...l, light: { ...DEFAULT_LIGHT, ...(l.light || {}) } };
     }
     if (Array.isArray(prefs.looks)) this.prefs.looks = prefs.looks.filter((x) => x && typeof x.name === 'string').slice(0, 30);
+    if (prefs.stamps && typeof prefs.stamps === 'object') {
+      const st = prefs.stamps;
+      this.prefs.stamps = { ...DEFAULT_STAMP_PREFS, ...st, custom: Array.isArray(st.custom) ? st.custom.filter((l) => Array.isArray(l) && l.every((x) => typeof x === 'string')).slice(-6) : [] };
+    }
     this.keysHelp.init();
     // Which document: #doc-<id>, then the last one open, then the newest, else a new one.
     const fromHash = (location.hash.match(/^#doc-([A-Za-z0-9_.~:@+-]+)$/) || [])[1];
@@ -204,6 +215,9 @@ class App {
       this.camera.zoom = this.defaultZoom();
       this.onZoom(this.camera.k);
     }
+    // A smaller window has a lower zoom limit.
+    if (this.camera.zoom > this.camera.maxZoom) this.camera.setZoom(this.camera.maxZoom);
+    this.zoombar?.refresh();
     this.hammer.resize();
     this.applyTheme();
     this.moveCamera({ instant: true });
@@ -254,7 +268,7 @@ class App {
     this.camera.look = { x: 0, y: 0 };
     this.camera.fitPrev = null;
     const cam = this.store.index.cam;
-    if (restoreCam && cam && cam.doc === doc.id && cam.uz) { this.camera.zoom = clamp(cam.zoom || 1, 0.5, 2); this.camera.userZoomed = true; }
+    if (restoreCam && cam && cam.doc === doc.id && cam.uz) { this.camera.zoom = clamp(cam.zoom || 1, ZOOM_MIN, this.camera.maxZoom); this.camera.userZoomed = true; }
     else if (!this.camera.userZoomed) this.camera.zoom = this.defaultZoom();
     this.onMachineChanged(true);
     this.showPage(this.state.page, { instantCamera: true });
@@ -447,7 +461,25 @@ class App {
     const S = this.state;
     if (this.viewPage !== S.page || this.viewCarbon) return;
     const pitch = pitchOf(S);
+    const a = this.aimFor(pitch);
+    this.camera.setAim(a.x, a.y);
     this.camera.setCarriage(S.x + pitch / 2, baselineY(S), opts);
+  }
+
+  /** Zoomed far in (from 600 % to 2000 %), the view eases onto the letter just typed and centres it. */
+  aimFor(pitch = pitchOf(this.state)) {
+    const cam = this.camera;
+    const deep = clamp((cam.zoom - 6) / 14, 0, 1);
+    // The typing line sits at 58 % of the screen height; a letter's middle is about half a pitch above its baseline.
+    return { x: -deep * pitch, y: deep * (-pitch * 0.45 + (cam.vh * 0.08) / cam.k) };
+  }
+
+  /** After a zoom change: re-frame if the deep-zoom aim moved (and you aren't looking around). */
+  reaim() {
+    if (this.loading || this.camera.isLooking()) return;
+    const a = this.aimFor();
+    if (Math.abs(a.x - this.camera.aim.x) < 1e-6 && Math.abs(a.y - this.camera.aim.y) < 1e-6) return;
+    this.moveCamera({ instant: true });
   }
 
   showPage(idx, opts = {}) {
@@ -755,6 +787,7 @@ class App {
     switch (name) {
       case 'escape':
         if (this.dialogs.open) { this.dialogs.closeTop(); return; }
+        if (this.stampTray.open) { this.stampTray.close(); return; }
         if (this.props.held) { this.props.putDown(); return; }
         if (this.state.jammed) { this.machine.intent({ type: 'unjam' }); return; }
         if (this.autotype.running) { this.autotype.stop(); return; }
@@ -771,6 +804,7 @@ class App {
       case 'shuttle': this.onIntent({ type: 'shuttle' }); return;
       case 'lcd': if (!this.loading && !this.replay.open) this.lcd.toggle(); return;
       case 'fit': this.camera.fit(); return;
+      case 'zoomStep': this.zoombar.step(arg); return;
       case 'replay': if (!this.loading) this.replay.toggleOpen(); return;
       case 'debug': this.debug.toggle(); return;
       case 'trash': this.trashSheet(); return;
@@ -835,7 +869,10 @@ class App {
     const g = $('#ghost');
     const pg = this.state.pages[this.viewPage];
     if (pg) { g.style.width = `${pg.w * k}px`; g.style.height = `${pg.h * k}px`; }
+    this.reaim();
+    this.hammer.zoomed();
     this.hud.layout();
+    this.zoombar?.refresh();
     if (!transient && !this.loading) this.saveCam();
   }
 

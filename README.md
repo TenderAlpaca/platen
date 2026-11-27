@@ -9,6 +9,8 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
 - **Three realism presets:** Authentic, Comfortable and Modern, each of which can be fine-tuned.
 - **Paper:** bond, cream, aged, onionskin, legal pad or notebook, in A4 or US Letter.
 - **The desk:** 10 desk surfaces, a desk lamp, window daylight, candlelight, or light that follows the clock, and background rain, café, fireplace or clock sounds.
+- **Zoom** from the whole page down to a single letter filling the screen: the slider in the bottom-right corner, Ctrl+scroll, Ctrl + plus/minus, or a pinch.
+- **Stamps and redaction:** rubber stamps (TOP SECRET, APPROVED, RECEIVED with the date, your own wording…) that print unevenly like real ones, and a black marker or redaction tape to black out words. Redacted text stays out of the text export.
 - **Things on the desk** (optional): a mug that leaves coffee rings, and a pencil and fountain pen for notes and signatures. A fresh ribbon gives you inky fingers.
 - **Replay** of a whole document keystroke by keystroke, and **export** to PDF, PNG, plain text or a backup file.
 - **Paste to type:** Ctrl+V (⌘V on a Mac) types out pasted text at a set speed.
@@ -52,8 +54,8 @@ js/machine.js          turns key presses into events, with timing and jams
 js/input.js            keyboard, touch and pointer handling
 js/audio.js            sound synthesis
 js/render/             page, ink, paper, desk, lighting, camera, hammer, desk marks
-js/features/           replay, export, import, paste-to-type, desk props
-js/ui/                 menu, top bar, dialogs, hints, shortcuts card
+js/features/           replay, export, import, paste-to-type, desk props and tools
+js/ui/                 menu, top bar, zoom bar, stamp tray, dialogs, hints, shortcuts card
 js/vendor/             jsPDF 2.5.1 (MIT licence) for PDF export
 tests/                 model tests for Node
 ```
@@ -69,4 +71,4 @@ node tests/machines.test.mjs
 
 ## Fonts
 
-Typefaces are loaded from Google Fonts: Special Elite, Courier Prime, Cutive Mono, IBM Plex Mono, IBM Plex Sans, IBM Plex Serif, Lekton, PT Mono and Xanh Mono. All of them are under the SIL Open Font Licence.
+Typefaces are loaded from Google Fonts: Special Elite, Courier Prime, Cutive Mono, IBM Plex Mono, IBM Plex Sans, IBM Plex Serif, Lekton, Oswald (the stamps), PT Mono and Xanh Mono. All of them are under the SIL Open Font Licence.

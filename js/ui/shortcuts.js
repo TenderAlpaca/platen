@@ -20,6 +20,7 @@ export const SHORTCUT_GROUPS = [
   ['Paper', [
     [[MOD, '↵'], 'Feed a new sheet'],
     [[ALT, 'X'], 'Throw this sheet away'],
+    [[MOD, '+', '−'], `Zoom in or out (${MOD} + scroll works too)`],
     [[MOD, '0'], 'Fit the page on screen'],
   ]],
   ['Machine', [

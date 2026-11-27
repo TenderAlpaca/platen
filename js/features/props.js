@@ -4,12 +4,19 @@
 // goes into the document like a keystroke, so it replays, exports and undoes.
 
 import { clamp } from '../util.js';
+import { fontSizeFor } from '../profiles.js';
+import { stampPreview } from '../render/marks.js';
 
 const TAU = Math.PI * 2;
 const HOT_MS = 6 * 60 * 1000; // steam for the first few minutes
 const HELD_ANGLE = 2.2;       // a right hand: tip down-left, the end up-right
 const HAS_KEYBOARD = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const r1 = (v) => Math.round(v * 10) / 10;
+const isDesk = (id) => id === 'pencil' || id === 'pen';
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** Today, the way a date stamp prints it: 27 NOV 2026. */
+export function stampDate(d = new Date()) { return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
+const resolveLines = (lines) => lines.map((l) => (l === '@date' ? stampDate() : l));
 const seed = () => (Math.random() * 4294967296) >>> 0;
 
 export class Props {
@@ -25,6 +32,10 @@ export class Props {
     this.stroke = null;    // a line being drawn
     this.anim = null;      // the mug sliding back
     this.inky = 0;         // thumbprints still to come after fitting a ribbon
+    this.redact = null;    // a redaction being dragged out
+    this.stampSpec = null; // the stamp in your hand
+    this.nextStamp = null; // its tilt and inking for the next press
+    this.pressAt = 0;
     this.hotSince = performance.now();
     this.ptr = null;
     this.hover = null;
@@ -38,6 +49,8 @@ export class Props {
   }
 
   get on() { return !!this.app.prefs.look.props; }
+  /** The layer shows when the desk things are out, or when a stamp, marker or tape is in your hand. */
+  get shown() { return this.on || !!this.held; }
 
   /** Turned on: fresh coffee. */
   refill() { this.hotSince = performance.now(); this.tick(); }
@@ -45,9 +58,12 @@ export class Props {
   // ── layout ──────────────────────────────────────────────────────────
   layout() {
     if (!this.on) {
+      // Without the desk things, only the stamp tray's tools can be in your hand.
+      if (this.held && isDesk(this.held)) { this.held = null; this.stroke = null; this.stage.style.cursor = ''; }
+      this.carry = this.anim = null;
+    }
+    if (!this.shown) {
       this.cv.hidden = true;
-      if (this.held) this.putDown(true);
-      this.carry = this.stroke = this.anim = null;
       this.stage.style.cursor = '';
       return;
     }
@@ -60,7 +76,7 @@ export class Props {
     const s = clamp(Math.min(W, H * 1.3) / 1100, 0.58, 1.05);
     this.s = s;
     const R = 64 * s;
-    this.home.mug = { x: W - R * 1.6 - 26 * s, y: Math.min(H - R - 40 * s, H * 0.76), r: R, hand: 0.5 };
+    this.home.mug = { x: W - R * 1.6 - 26 * s, y: Math.min(H - R - Math.max(64, 76 * s), H * 0.74), r: R, hand: 0.5 };
     const pl = 228 * s, nl = 200 * s;
     this.home.pencil = { x: 18 * s + pl * 0.48, y: Math.min(H - 120 * s, H * 0.68), len: pl, w: 11 * s, a: -0.34 };
     this.home.pen = { x: 30 * s + nl * 0.48, y: Math.min(H - 72 * s, H * 0.68 + 52 * s), len: nl, w: 13.5 * s, a: -0.22 };
@@ -87,6 +103,7 @@ export class Props {
   }
 
   hit(x, y) {
+    if (!this.on) return null;
     if (this.onMug(x, y)) return 'mug';
     for (const id of ['pencil', 'pen']) if (this.held !== id && this.onTool(id, x, y)) return id;
     return null;
@@ -105,14 +122,22 @@ export class Props {
   // ── pointer ─────────────────────────────────────────────────────────
   /** Called first on every press on the desk; true when a prop took it. */
   down(e) {
-    if (!this.on || this.app.loading || this.app.replay.open) return false;
+    if (!this.shown || this.app.loading || this.app.replay.open) return false;
     const x = e.clientX, y = e.clientY;
     if (this.held) {
       e.preventDefault();
+      this.app.audio.ensure();
       const other = this.hit(x, y);
       if (other && other !== 'mug') { this.pickUp(other, x, y); return true; }
-      if (other === 'mug' || this.onTool(this.held, x, y)) { this.putDown(); if (other === 'mug') this.grabMug(e); return true; }
-      if (this.pagePoint(x, y)) { this.startStroke(e); return true; }
+      if (other === 'mug' || (this.on && isDesk(this.held) && this.onTool(this.held, x, y))) { this.putDown(); if (other === 'mug') this.grabMug(e); return true; }
+      const p = this.pagePoint(x, y);
+      if (p) {
+        this.ptr = { x, y };
+        if (this.held === 'stamp') this.pressStamp(p);
+        else if (this.held === 'marker' || this.held === 'tape') this.startRedact(e, p);
+        else this.startStroke(e);
+        return true;
+      }
       this.putDown();
       return true;
     }
@@ -142,24 +167,139 @@ export class Props {
     this.draw();
   }
 
-  pickUp(id, x, y) {
+  pickUp(id, x, y, spec) {
+    if (this.stroke) this.endStroke(true);
+    if (this.redact) this.endRedact(true);
     this.held = id;
-    this.ptr = { x, y };
-    this.stage.style.cursor = 'none';
-    this.app.ui.hint(HAS_KEYBOARD ? 'Draw on the paper. Esc or a click on the desk puts it down.' : 'Draw on the paper. Tap the desk to put it down.', 'props', 4200);
-    this.draw();
+    if (id === 'stamp') { this.stampSpec = spec; this.rollStamp(); }
+    if (x != null) this.ptr = { x, y };
+    this.stage.style.cursor = id === 'tape' ? 'crosshair' : 'none';
+    const off = HAS_KEYBOARD ? 'Esc or a click on the desk puts it down.' : 'Tap the desk to put it down.';
+    const what = id === 'stamp' ? `${HAS_KEYBOARD ? 'Click' : 'Tap'} the paper to stamp.`
+      : id === 'marker' || id === 'tape' ? `Drag across the text to black it out, or ${HAS_KEYBOARD ? 'click' : 'tap'} a word.` : 'Draw on the paper.';
+    this.app.ui.hint(`${what} ${off}`, 'props', 4500);
+    this.layout();
   }
 
   putDown(quiet) {
     if (this.stroke) this.endStroke(true);
+    if (this.redact) this.endRedact(true);
     this.held = null;
     this.stage.style.cursor = '';
     if (!quiet) this.app.ui.clearHint('props');
+    this.layout();
+  }
+
+  // ── stamps ──────────────────────────────────────────────────────────
+  rollStamp() { this.nextStamp = { a: Math.round((Math.random() - 0.5) * 0.15 * 1000) / 1000, seed: seed() }; }
+
+  pressStamp(p) {
+    const sp = this.stampSpec;
+    this.mark({ k: 'stamp', st: sp.st, lines: resolveLines(sp.lines), c: sp.c, x: r1(p.x), y: r1(p.y), a: this.nextStamp.a, sz: sp.sz ?? 1, seed: this.nextStamp.seed });
+    this.app.audio.stamp();
+    this.rollStamp();
+    this.pressAt = performance.now();
+    this.draw();
+    this.tick();
+  }
+
+  // ── redaction ───────────────────────────────────────────────────────
+  startRedact(e, p) {
+    this.redact = { id: e.pointerId, tool: this.held, a: p, b: p, lx: e.clientX, ly: e.clientY, lt: performance.now(),
+      sound: this.held === 'marker' ? this.app.audio.scribble('marker') : null };
+    this.redact.bars = this.redactBars(p, p);
+    this.capture(e);
     this.draw();
   }
 
+  moveRedact(x, y, now) {
+    const R = this.redact, pg = this.app.state.pages[this.app.state.page];
+    const q = this.app.camera.screenToPage(x, y);
+    R.b = { x: clamp(q.x, 0, pg.w), y: clamp(q.y, 0, pg.h) };
+    R.bars = this.redactBars(R.a, R.b);
+    R.sound?.move(Math.hypot(x - R.lx, y - R.ly) / Math.max(1, now - R.lt));
+    R.lx = x; R.ly = y; R.lt = now;
+    this.ptr = { x, y };
+    this.draw();
+  }
+
+  endRedact(cancelled) {
+    const R = this.redact;
+    this.redact = null;
+    R.sound?.end();
+    if (!cancelled && R.bars.length) {
+      this.mark({ k: 'redact', st: R.tool, r: R.bars.flat().map(r1), seed: seed() });
+      if (R.tool === 'tape') this.app.audio.tape();
+      // The exemption code, in the right margin beside the first bar.
+      const code = this.app.prefs.stamps?.code;
+      if (code && code !== 'none') {
+        const S = this.app.state, pg = S.pages[S.page];
+        const right = pg.w - S.cfg.margins.r * (72 / 25.4);
+        const [, y0, x1, y1] = R.bars[0];
+        const x = Math.min(pg.w - 24, Math.max(right + 26, x1 + 26)), y = (y0 + y1) / 2;
+        // One code per line is enough: skip it if that line already has one.
+        const has = pg.marks.some((m) => m.k === 'sp' && m.st === 'plain' && m.lines[0] === code && Math.abs(m.y - y) < 6);
+        if (!has) this.mark({ k: 'stamp', st: 'plain', lines: [code], c: 'black', x: r1(x), y: r1(y), a: 0, sz: 0.42, seed: seed() });
+      }
+    }
+    this.draw();
+  }
+
+  /** Bars covering what lies between two points: snapped to the typed letters, line by line like a text selection. A click covers one word. */
+  redactBars(a, b) {
+    const S = this.app.state, pg = S.pages[S.page];
+    const strikes = pg.marks.filter((m) => m.k === 's');
+    const lines = [...new Set(strikes.map((m) => m.y))].sort((u, v) => u - v);
+    const lineOf = (y) => {
+      let best = null, bd = Infinity;
+      for (const ly of lines) { const d = Math.abs(y - (ly - 3.5)); if (d < bd) { bd = d; best = ly; } }
+      return bd <= 9 ? best : null;
+    };
+    const cellsOn = (ly) => strikes.filter((m) => m.y === ly)
+      .map((m) => ({ x0: m.x, x1: m.x + (m.w || 72 / (m.cpi || 10)), fs: fontSizeFor(m.m, m.cpi || 10) }))
+      .sort((u, v) => u.x0 - v.x0);
+    const bar = (ly, cs, xa, xb) => {
+      const hit = cs.filter((c) => c.x1 > xa && c.x0 < xb);
+      if (!hit.length) return null;
+      const fs = Math.max(...hit.map((c) => c.fs));
+      return [hit[0].x0 - 1.2, ly - fs * 0.8, hit[hit.length - 1].x1 + 1.2, ly + fs * 0.27];
+    };
+    let la = lineOf(a.y), lb = lineOf(b.y);
+    if (la == null && lb == null) {
+      // Nothing typed there: a plain bar where you dragged.
+      if (Math.abs(b.x - a.x) < 3) return [];
+      return [[Math.min(a.x, b.x), a.y - 8, Math.max(a.x, b.x), a.y + 4]];
+    }
+    if (la == null) la = lb;
+    if (lb == null) lb = la;
+    const [p, q] = la < lb || (la === lb && a.x <= b.x) ? [a, b] : [b, a];
+    const [l1, l2] = la <= lb ? [la, lb] : [lb, la];
+    if (l1 === l2) {
+      const cs = cellsOn(l1);
+      let xa = p.x, xb = q.x;
+      if (xb - xa < 1.5) {
+        // A click: the whole word under it (letters with no space between them).
+        const i = cs.findIndex((c) => xa >= c.x0 - 0.5 && xa < c.x1 + 0.5);
+        if (i < 0) return [];
+        let s = i, e = i;
+        while (s > 0 && cs[s].x0 - cs[s - 1].x1 < 1) s--;
+        while (e < cs.length - 1 && cs[e + 1].x0 - cs[e].x1 < 1) e++;
+        xa = cs[s].x0 + 0.1; xb = cs[e].x1 - 0.1;
+      }
+      const r = bar(l1, cs, xa, xb);
+      return r ? [r] : [];
+    }
+    const out = [];
+    for (const ly of lines) {
+      if (ly < l1 || ly > l2) continue;
+      const r = bar(ly, cellsOn(ly), ly === l1 ? p.x : -Infinity, ly === l2 ? q.x : Infinity);
+      if (r) out.push(r);
+    }
+    return out;
+  }
+
   onMove(e) {
-    if (!this.on) return;
+    if (!this.shown) return;
     const x = e.clientX, y = e.clientY, now = performance.now();
     const c = this.carry;
     if (c && e.pointerId === c.id) {
@@ -186,6 +326,7 @@ export class Props {
       return;
     }
     if (this.stroke && e.pointerId === this.stroke.id) { this.extend(x, y, now); return; }
+    if (this.redact && e.pointerId === this.redact.id) { this.moveRedact(x, y, now); return; }
     this.ptr = { x, y };
     if (this.held) { this.draw(); return; }
     const h = e.buttons ? null : this.hit(x, y);
@@ -196,7 +337,8 @@ export class Props {
   }
 
   onUp(e, cancelled) {
-    if (!this.on) return;
+    if (!this.shown) return;
+    if (this.redact && e.pointerId === this.redact.id) { this.endRedact(cancelled); return; }
     const c = this.carry;
     if (c && e.pointerId === c.id) {
       this.carry = null;
@@ -299,16 +441,16 @@ export class Props {
 
   // ── animation ───────────────────────────────────────────────────────
   steam(now) {
-    if (this.app.reducedMotion) return 0;
+    if (this.app.reducedMotion || !this.on) return 0;
     const age = now - this.hotSince;
     return age < HOT_MS ? Math.min(1, (HOT_MS - age) / 60000) : 0;
   }
 
   tick() {
-    if (this.raf || !this.on) return;
+    if (this.raf || !this.shown) return;
     const loop = (t) => {
       this.raf = 0;
-      if (!this.on) return;
+      if (!this.shown) return;
       const now = performance.now();
       let busy = false;
       if (this.anim) {
@@ -329,6 +471,7 @@ export class Props {
         }
         busy = true;
       }
+      if (now - this.pressAt < 200) busy = true; // the stamp lifting off the paper
       const st = this.steam(now) > 0;
       if (busy || (st && t - (this.lastDraw || 0) > 40)) this.draw(now);
       if (busy || st) this.raf = requestAnimationFrame(loop);
@@ -338,21 +481,56 @@ export class Props {
 
   // ── drawing ─────────────────────────────────────────────────────────
   draw(now = performance.now()) {
-    if (!this.on || !this.dpr) return;
+    if (!this.shown || !this.dpr) return;
     this.lastDraw = now;
     const c = this.ctx, d = this.dpr;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.cv.width, this.cv.height);
     c.setTransform(d, 0, 0, d, 0, 0);
-    for (const id of ['pen', 'pencil']) {
-      if (this.held === id) continue;
-      const h = this.home[id];
-      this.toolShadow(c, h.x, h.y, h.a, h.len, h.w, 3, 5, 6);
-      this.drawTool(c, id, h.x, h.y, h.a, h.len, h.w);
+    if (this.on) {
+      for (const id of ['pen', 'pencil']) {
+        if (this.held === id) continue;
+        const h = this.home[id];
+        this.toolShadow(c, h.x, h.y, h.a, h.len, h.w, 3, 5, 6);
+        this.drawTool(c, id, h.x, h.y, h.a, h.len, h.w);
+      }
+      this.drawMug(c, this.mug, !!this.carry, now);
     }
-    this.drawMug(c, this.mug, !!this.carry, now);
     if (this.stroke) this.drawPreview(c, this.stroke);
-    if (this.held && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke);
+    if (this.redact) this.drawRedactPreview(c, this.redact);
+    if (this.held === 'stamp') this.drawHeldStamp(c, now);
+    else if (this.held && this.held !== 'tape' && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke || !!this.redact);
+  }
+
+  drawRedactPreview(c, R) {
+    const cam = this.app.camera;
+    c.save();
+    c.fillStyle = R.tool === 'tape' ? 'rgba(14,14,16,0.96)' : 'rgba(16,17,22,0.86)';
+    for (const [x0, y0, x1, y1] of R.bars) {
+      const a = cam.pageToScreen(x0, y0), b = cam.pageToScreen(x1, y1);
+      c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    }
+    c.restore();
+  }
+
+  /** The stamp in your hand: a faint image of exactly what will print, tilted as it will land. */
+  drawHeldStamp(c, now) {
+    if (!this.ptr || !this.stampSpec) return;
+    const k = this.app.camera.k;
+    const since = now - this.pressAt;
+    const fade = since < 200 ? since / 200 : 1;
+    if (fade <= 0) return;
+    const pv = stampPreview({ ...this.stampSpec, lines: resolveLines(this.stampSpec.lines), seed: this.nextStamp.seed }, Math.min(6, k * this.dpr));
+    const w = pv.W * k, h = pv.H * k;
+    c.save();
+    c.translate(this.ptr.x, this.ptr.y);
+    c.rotate(this.nextStamp.a);
+    c.shadowColor = 'rgba(20,12,6,0.35)';
+    c.shadowBlur = 10 * (this.s || 1);
+    c.shadowOffsetX = 6 * (this.s || 1); c.shadowOffsetY = 9 * (this.s || 1);
+    c.globalAlpha = 0.5 * fade;
+    c.drawImage(pv.canvas, -w / 2, -h / 2, w, h);
+    c.restore();
   }
 
   toolShadow(c, x, y, a, len, w, ox, oy, blur) {
@@ -373,13 +551,14 @@ export class Props {
     c.save();
     c.translate(x, y);
     c.rotate(a);
-    if (id === 'pencil') this.pencilShape(c, len, w); else this.penShape(c, len, w);
+    if (id === 'pencil') this.pencilShape(c, len, w); else if (id === 'marker') this.markerShape(c, len, w); else this.penShape(c, len, w);
     c.restore();
   }
 
   /** A tool in the hand, tip at (x, y). Its shadow meets the tip when it touches the paper. */
   drawHeld(c, id, x, y, pressing) {
-    const h = this.home[id], s = this.s;
+    const s = this.s || 1;
+    const h = this.home[id] || { len: 150 * s, w: 17 * s };
     const len = h.len * 0.76, a = HELD_ANGLE;
     const dx = Math.cos(a), dy = Math.sin(a);
     const cx = x - (dx * len) / 2, cy = y - (dy * len) / 2;
@@ -540,6 +719,22 @@ export class Props {
     c.strokeStyle = 'rgba(70,64,54,0.45)';
     c.lineWidth = 0.7;
     for (let i = 1; i < 4; i++) { const x = e1 + ((f1 - e1) * i) / 4; c.beginPath(); c.moveTo(x, -h); c.lineTo(x, h); c.stroke(); }
+  }
+
+  /** A fat black felt-tip marker with a chisel tip and a white label. */
+  markerShape(c, L, W) {
+    const h = W / 2, x0 = -L / 2, bodyEnd = L / 2 - L * 0.2, collarEnd = L / 2 - L * 0.08, x1 = L / 2;
+    const vg = (hh, stops) => { const g = c.createLinearGradient(0, -hh, 0, hh); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
+    c.fillStyle = '#1a1a1c';
+    c.beginPath(); c.moveTo(collarEnd - 1, -h * 0.4); c.lineTo(x1, -h * 0.12); c.lineTo(x1 - L * 0.012, h * 0.34); c.lineTo(collarEnd - 1, h * 0.4); c.closePath(); c.fill();
+    c.fillStyle = vg(h * 0.62, [[0, '#9a9aa0'], [0.35, '#e8e8ec'], [1, '#6b6b72']]);
+    c.beginPath(); c.roundRect(bodyEnd - 1, -h * 0.62, collarEnd - bodyEnd + 1, h * 1.24, [0, h * 0.3, h * 0.3, 0]); c.fill();
+    c.fillStyle = vg(h, [[0, '#1b1b1e'], [0.25, '#4d4d54'], [0.4, '#232327'], [1, '#09090a']]);
+    c.beginPath(); c.roundRect(x0, -h, bodyEnd - x0, h * 2, [h * 0.6, 0, 0, h * 0.6]); c.fill();
+    c.fillStyle = vg(h * 0.8, [[0, '#f4f2ec'], [0.4, '#ffffff'], [1, '#cfccc4']]);
+    c.fillRect(x0 + L * 0.3, -h * 0.82, L * 0.28, h * 1.64);
+    c.fillStyle = '#1b1b1e';
+    c.fillRect(x0 + L * 0.33, -h * 0.12, L * 0.22, h * 0.24);
   }
 
   penShape(c, L, W) {

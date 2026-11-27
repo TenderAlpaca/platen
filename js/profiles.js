@@ -677,6 +677,34 @@ export const RIBBONS = ['black', 'red', 'blue', 'purple', 'green', 'brown'];
 /** Colours a spool can be; 'red' is only ever the second half of a two-colour ribbon. */
 export const SPOOLS = [['black', 'Black'], ['blue', 'Blue'], ['purple', 'Purple'], ['green', 'Green'], ['brown', 'Brown']];
 
+/** Stamp-pad inks: brighter and more saturated than ribbon ink. */
+export const STAMP_INKS = { red: '#b8212b', blue: '#22489a', purple: '#5b3a8e', black: '#1f1f22', green: '#2b6c3d' };
+export const STAMP_STYLES = ['box', 'double', 'round', 'bars', 'date', 'plain'];
+
+/** The stamps in the tray: [label lines, style, default ink]. Generic office and classification wording only. */
+export const STAMPS = [
+  [['APPROVED'], 'double', 'blue'],
+  [['REJECTED'], 'box', 'red'],
+  [['DENIED'], 'double', 'red'],
+  [['REDACTED'], 'box', 'black'],
+  [['TOP SECRET'], 'bars', 'red'],
+  [['SECRET'], 'double', 'red'],
+  [['CONFIDENTIAL'], 'box', 'red'],
+  [['CLASSIFIED'], 'round', 'red'],
+  [['DECLASSIFIED'], 'box', 'black'],
+  [['EYES ONLY'], 'bars', 'red'],
+  [['SANITIZED', 'COPY'], 'double', 'black'],
+  [['RECEIVED', '@date'], 'date', 'purple'],
+  [['URGENT'], 'round', 'red'],
+  [['DRAFT'], 'box', 'red'],
+  [['FILE COPY'], 'plain', 'purple'],
+  [['VOID'], 'double', 'red'],
+  [['PAID', '@date'], 'date', 'red'],
+  [['COPY'], 'plain', 'black'],
+];
+/** Exemption codes written beside redactions on released files. */
+export const REDACTION_CODES = ['(b)(1)', '(b)(3)', '(b)(5)', '(b)(6)', '(b)(7)(C)'];
+
 export const INK_COLORS = {
   black: '#16151b',
   red: '#c43a1e',

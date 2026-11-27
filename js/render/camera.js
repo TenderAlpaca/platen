@@ -4,7 +4,7 @@
 import { clamp, easeOutCubic, easeInOutCubic, prefersReducedMotion } from '../util.js';
 
 export const BASE_K = 1.5; // CSS px per point at 100 % zoom
-export const ZOOM_MIN = 0.5, ZOOM_MAX = 2;
+export const ZOOM_MIN = 0.5;
 
 function springStep(x, v, target, omega, dt) {
   const f = 1 + 2 * dt * omega, oo = omega * omega, hoo = dt * oo, hhoo = dt * hoo;
@@ -19,6 +19,9 @@ export class Camera {
     this.zoom = 1;
     this.kind = 'typebar';
     this.car = { x: 0, y: 0 };
+    // Where the view centres, relative to the carriage (page points). Zero except far zoomed in,
+    // where it frames the letter just typed rather than the empty cell the next one goes into.
+    this.aim = { x: 0, y: 0 };
     this.cam = { x: 0, y: 0, vx: 0, vy: 0 };
     this.el = { x: 0, v: 0 };
     this.look = { x: 0, y: 0 };
@@ -32,6 +35,8 @@ export class Camera {
   }
 
   get k() { return BASE_K * this.zoom; }
+  /** Closest zoom: one letter (about 7 × 9 points) a little bigger than the screen. */
+  get maxZoom() { return Math.max(4, (1.25 * Math.min(this.vw / 7.2, this.vh / 9)) / BASE_K); }
   get reduced() { return this.app.reducedMotion; }
 
   resize() {
@@ -55,14 +60,18 @@ export class Camera {
    * Move the carriage target (cell centre x, baseline y, in points).
    * opts: { instant, returnMs, feedMs, moveMs }
    */
+  setAim(x, y) { this.aim.x = x; this.aim.y = y; }
+
   setCarriage(x, y, opts = {}) {
     const now = performance.now();
-    const prevX = this.car.x, prevY = this.car.y;
+    const prevX = this.car.x, prevY = this.car.y + (this.prevAimY ?? 0);
     this.car.x = x; this.car.y = y;
+    this.prevAimY = this.aim.y;
+    const tx = x + this.aim.x, ty = y + this.aim.y;
     this.moving = true;
     if (opts.instant || this.reduced) {
-      this.cam.x = this.kind === 'element' ? this.elementCamTarget(x, true) : x;
-      this.cam.y = y; this.cam.vx = this.cam.vy = 0;
+      this.cam.x = this.kind === 'element' ? this.elementCamTarget(x, true) : tx;
+      this.cam.y = ty; this.cam.vx = this.cam.vy = 0;
       this.el.x = x; this.el.v = 0;
       delete this.tweens.x; delete this.tweens.y; delete this.tweens.el;
       return;
@@ -70,19 +79,20 @@ export class Camera {
     if (opts.returnMs) {
       const dur = opts.returnMs;
       if (this.kind === 'element') this.tweens.el = { from: this.el.x, to: x, t0: now, dur, ease: easeInOutCubic };
-      else this.tweens.x = { from: this.cam.x, to: x, t0: now, dur, ease: easeInOutCubic };
+      else this.tweens.x = { from: this.cam.x, to: tx, t0: now, dur, ease: easeInOutCubic };
     } else if (opts.moveMs) {
       if (this.kind === 'element') this.tweens.el = { from: this.el.x, to: x, t0: now, dur: opts.moveMs, ease: easeOutCubic };
-      else this.tweens.x = { from: this.cam.x, to: x, t0: now, dur: opts.moveMs, ease: easeOutCubic };
+      else this.tweens.x = { from: this.cam.x, to: tx, t0: now, dur: opts.moveMs, ease: easeOutCubic };
     }
-    if (y !== prevY) {
+    if (ty !== prevY) {
       const dur = opts.feedMs ?? 110;
-      this.tweens.y = { from: this.cam.y, to: y, t0: now, dur, ease: easeOutCubic };
+      this.tweens.y = { from: this.cam.y, to: ty, t0: now, dur, ease: easeOutCubic };
     }
     void prevX;
   }
 
   elementCamTarget(elX, snap) {
+    if (this.aim.x) return elX + this.aim.x;
     const k = this.k;
     const W = this.page.w;
     if (W * k <= this.vw - 24) return W / 2;
@@ -117,7 +127,7 @@ export class Camera {
   }
 
   setZoom(z, around) {
-    z = clamp(z, ZOOM_MIN, ZOOM_MAX);
+    z = clamp(z, ZOOM_MIN, this.maxZoom);
     if (Math.abs(z - this.zoom) < 1e-4) return;
     const S = this.strikePoint();
     if (around && this.isLooking()) {
@@ -137,7 +147,7 @@ export class Camera {
 
   fit() {
     const pad = 64;
-    const z = clamp(Math.min((this.vh - pad) / (this.page.h * BASE_K), (this.vw - pad) / (this.page.w * BASE_K)), ZOOM_MIN, ZOOM_MAX);
+    const z = clamp(Math.min((this.vh - pad) / (this.page.h * BASE_K), (this.vw - pad) / (this.page.w * BASE_K)), ZOOM_MIN, this.maxZoom);
     if (this.fitPrev == null) this.fitPrev = this.zoom;
     this.zoom = z;
     const k = this.k, S = this.strikePoint();
@@ -215,9 +225,10 @@ export class Camera {
       this.cam.vx = 0;
       if (p >= 1) { delete tw.x; this.cam.x = tw.x?.to ?? this.cam.x; }
       active = true;
-    } else if (Math.abs(this.cam.x - this.car.x) > 0.005 || Math.abs(this.cam.vx) > 0.01) {
-      [this.cam.x, this.cam.vx] = springStep(this.cam.x, this.cam.vx, this.car.x, 62, dt);
-      if (Math.abs(this.cam.x - this.car.x) < 0.005 && Math.abs(this.cam.vx) < 0.05) { this.cam.x = this.car.x; this.cam.vx = 0; }
+    } else if (Math.abs(this.cam.x - (this.car.x + this.aim.x)) > 0.005 || Math.abs(this.cam.vx) > 0.01) {
+      const tx = this.car.x + this.aim.x;
+      [this.cam.x, this.cam.vx] = springStep(this.cam.x, this.cam.vx, tx, 62, dt);
+      if (Math.abs(this.cam.x - tx) < 0.005 && Math.abs(this.cam.vx) < 0.05) { this.cam.x = tx; this.cam.vx = 0; }
       active = true;
     }
     if (tw.y) {
@@ -225,9 +236,10 @@ export class Camera {
       this.cam.y = tw.y.from + (tw.y.to - tw.y.from) * tw.y.ease(p);
       if (p >= 1) delete tw.y;
       active = true;
-    } else if (Math.abs(this.cam.y - this.car.y) > 0.005) {
-      [this.cam.y, this.cam.vy] = springStep(this.cam.y, this.cam.vy, this.car.y, 40, dt);
-      if (Math.abs(this.cam.y - this.car.y) < 0.005) { this.cam.y = this.car.y; this.cam.vy = 0; }
+    } else if (Math.abs(this.cam.y - (this.car.y + this.aim.y)) > 0.005) {
+      const ty = this.car.y + this.aim.y;
+      [this.cam.y, this.cam.vy] = springStep(this.cam.y, this.cam.vy, ty, 40, dt);
+      if (Math.abs(this.cam.y - ty) < 0.005) { this.cam.y = ty; this.cam.vy = 0; }
       active = true;
     }
     if (tw.look) {

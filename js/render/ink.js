@@ -10,6 +10,7 @@ import { drawPropMark } from './marks.js';
 
 const PAD_PT = 2.4;
 const VARIANTS = 6;
+const TEX_R = 32; // ribbon weave is baked at most this fine and stretched beyond
 const COUNTERS = { e: [0.5, -0.36], o: [0.5, -0.27], a: [0.47, -0.17], g: [0.5, -0.3] };
 const GENERIC = 'monospace';
 
@@ -70,7 +71,7 @@ export class InkEngine {
 
   /** Clear rasterized glyphs (e.g. after a late font load). */
   invalidate() {
-    this.glyphs.clear(); this.sprites.clear(); this.spritePx = 0; this.coverage.clear(); this.generation++;
+    this.glyphs.clear(); this.glyphPx = 0; this.sprites.clear(); this.spritePx = 0; this.coverage.clear(); this.generation++;
   }
 
   /** True if `family` itself has a glyph for `ch` (compare against two different fallbacks). */
@@ -120,7 +121,7 @@ export class InkEngine {
   glyph(m, cpi, ch, R, faceIdx = 0, wPt = 0) {
     const key = `${m}|${cpi}|${ch}|${R}|${faceIdx}|${wPt}`;
     let g = this.glyphs.get(key);
-    if (g) return g;
+    if (g) { this.glyphs.delete(key); this.glyphs.set(key, g); return g; }
     const prof = machineById(m);
     const fs = fontSizeFor(prof, cpi);
     const pitch = wPt || 72 / cpi;
@@ -172,6 +173,13 @@ export class InkEngine {
     if (st) this._impression(c, st, R);
     g = { canvas: c, ox, oy, R, fs, pitch };
     this.glyphs.set(key, g);
+    // Least recently used shapes go first once they'd take too much memory (zoomed in, each one is big).
+    this.glyphPx = (this.glyphPx || 0) + g.canvas.width * g.canvas.height;
+    while (this.glyphPx > 16e6 && this.glyphs.size > 1) {
+      const [k0, v0] = this.glyphs.entries().next().value;
+      this.glyphs.delete(k0);
+      this.glyphPx -= v0.canvas.width * v0.canvas.height;
+    }
     return g;
   }
 
@@ -286,9 +294,10 @@ export class InkEngine {
       const um = prof.ink.unevenMask;
       if (um !== 'none') this._sideMask(x1, W, H, { top: 'bottom', bottom: 'top', left: 'left', right: 'right' }[um], 0.42 * imp, g);
       if (!prof.ink.film) {
-        const tex = this.ribbonTexture(o.variant, 0.55 + 0.45 * imp, R);
+        const tex = this.ribbonTexture(o.variant, 0.55 + 0.45 * imp, Math.min(R, TEX_R));
         x1.globalCompositeOperation = 'destination-in';
         const pat = x1.createPattern(tex, 'repeat');
+        if (R > TEX_R) pat.setTransform(new DOMMatrix([R / TEX_R, 0, 0, R / TEX_R, 0, 0]));
         x1.fillStyle = pat;
         x1.fillRect(0, 0, W, H);
       }
@@ -314,16 +323,20 @@ export class InkEngine {
       x2.drawImage(c1, 0, 0);
       x2.globalAlpha = 1;
       // Feathering: nibble the edges with fine noise.
-      const feather = this.ribbonTexture((o.variant + 3) % VARIANTS, 0.24 * imp, R);
+      const feather = this.ribbonTexture((o.variant + 3) % VARIANTS, 0.24 * imp, Math.min(R, TEX_R));
       x2.globalCompositeOperation = 'destination-in';
-      x2.fillStyle = x2.createPattern(feather, 'repeat');
+      const fp = x2.createPattern(feather, 'repeat');
+      if (R > TEX_R) fp.setTransform(new DOMMatrix([R / TEX_R, 0, 0, R / TEX_R, 0, 0]));
+      x2.fillStyle = fp;
       x2.fillRect(0, 0, W, H);
       x2.globalCompositeOperation = 'source-over';
     }
     s = { canvas: c2, ox: g.ox, oy: g.oy, R };
     this.sprites.set(key, s);
     this.spritePx += W * H;
-    while (this.spritePx > this.spriteBudget && this.sprites.size > 1) {
+    // Big sprites (zoomed in) get a bigger budget, so the few letters on screen stay baked.
+    const budget = R >= 32 ? Math.max(this.spriteBudget, 20e6) : this.spriteBudget;
+    while (this.spritePx > budget && this.sprites.size > 1) {
       const [k0, v0] = this.sprites.entries().next().value;
       this.sprites.delete(k0);
       this.spritePx -= v0.canvas.width * v0.canvas.height;
@@ -366,11 +379,18 @@ export class InkEngine {
     return { dx, dy, rot, density, variant, smearDir };
   }
 
-  atlasRes(scale) { return scale > 4.5 ? 8 : 4; }
+  /** Sprite resolution (px per point) for a page scale: steps of two, so zooming in sharpens the letters. */
+  atlasRes(scale) {
+    if (scale <= 4.5) return 4;
+    let R = 8;
+    while (R < scale && R < 64) R *= 2;
+    return R;
+  }
 
   /** Bake common sprites for a machine in idle time, so first strikes don't hitch. */
   prewarm(m, cpi, imp, paperType, scale) {
     const R = this.atlasRes(scale);
+    if (R > 8) return; // zoomed in: only the letters on screen get drawn, on demand
     const paper = PAPERS[paperType] || PAPERS.bond;
     const prof = machineById(m);
     const chars = 'etaoinshrdlucmfwypvbgkjqxzETAOINSHRDLUCMFWYPVBGKJQXZ.,;:\'"-!?()0123456789';
@@ -396,7 +416,7 @@ export class InkEngine {
   /** Draw any mark. `ctx` maps page points to device pixels. */
   drawMark(ctx, mk, pg, scale, opts = {}) {
     // Coffee and pencil don't go through carbon paper.
-    if (mk.k === 'st' || mk.k === 'd') { if (!opts.carbon) drawPropMark(ctx, mk, scale); return; }
+    if (mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') { if (!opts.carbon) drawPropMark(ctx, mk, scale); return; }
     if (mk.k === 's') this.stampStrike(ctx, mk, pg, scale, opts);
     else if (opts.carbon) this.carbonSmudge(ctx, mk);
     else if (mk.k === 'f') this.stampFluid(ctx, mk, scale);

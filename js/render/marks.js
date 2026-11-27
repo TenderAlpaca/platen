@@ -4,7 +4,7 @@
 // every random value comes from the mark's stored seed.
 
 import { mulberry32, clamp, makeCanvas } from '../util.js';
-import { INK_COLORS } from '../profiles.js';
+import { INK_COLORS, STAMP_INKS } from '../profiles.js';
 
 const COFFEE = '116,70,30';
 const PEN_INK = '22,34,84'; // blue-black
@@ -228,6 +228,9 @@ function blot(ctx, mk) {
 
 // ── pencil and pen lines ───────────────────────────────────────────────
 
+/** Resolution for a cached image of w × h points: the page's, unless that would be too many pixels (zoomed far in). */
+function capScale(scale, w, h) { return Math.max(2, Math.min(scale, Math.sqrt(6e6 / Math.max(1, w * h)))); }
+
 /** Strokes are drawn once, opaque, into their own canvas, then laid on with multiply — so joins never double up. */
 const strokeCache = new WeakMap();
 
@@ -235,6 +238,7 @@ function strokeCanvas(mk, scale) {
   const hit = strokeCache.get(mk);
   if (hit && hit.scale === scale) return hit.canvas;
   const bb = mk.bb;
+  scale = capScale(scale, bb.w, bb.h);
   const cv = makeCanvas(bb.w * scale + 2, bb.h * scale + 2);
   const g = cv.getContext('2d');
   g.setTransform(scale, 0, 0, scale, -bb.x * scale, -bb.y * scale);
@@ -280,17 +284,224 @@ function strokeCanvas(mk, scale) {
 function stroke(ctx, mk, scale) {
   const cv = strokeCanvas(mk, scale);
   const bb = mk.bb;
+  const s = capScale(scale, bb.w, bb.h);
   ctx.save();
   ctx.globalAlpha = mk.tool === 'pen' ? 0.9 : 1;
-  ctx.drawImage(cv, bb.x, bb.y, cv.width / scale, cv.height / scale);
+  ctx.drawImage(cv, bb.x, bb.y, cv.width / s, cv.height / s);
   ctx.restore();
+}
+
+// ── rubber stamps ──────────────────────────────────────────────────────
+
+const STAMP_FAMILY = '"Oswald", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif';
+let fontOk = false, fontLoading = null, onFont = null;
+/** Called once the stamp typeface arrives, so stamps drawn with a stand-in can be redrawn. */
+export function onStampFont(fn) { onFont = fn; }
+function stampFontReady() {
+  if (fontOk) return true;
+  try { fontOk = document.fonts.check('600 20px Oswald'); } catch { fontOk = true; }
+  if (!fontOk && !fontLoading && document.fonts?.load) {
+    fontLoading = document.fonts.load('600 20px Oswald').then((f) => { if (f.length) { fontOk = true; onFont?.(); } }).catch(() => {});
+  }
+  return fontOk;
+}
+
+let mctx = null;
+function fontCss(px) { return `600 ${px}px ${STAMP_FAMILY}`; }
+function measure(text, px) {
+  mctx = mctx || makeCanvas(4, 4).getContext('2d');
+  mctx.font = fontCss(px);
+  return mctx.measureText(text);
+}
+function trackedWidth(text, px, track) {
+  let w = 0;
+  for (const ch of text) w += measure(ch, px).width;
+  return w + track * Math.max(0, [...text].length - 1);
+}
+
+/** Where everything in a stamp goes, in points, centred on (0, 0). */
+function stampLayout(mk) {
+  const F = 19 * (mk.sz ?? 1);
+  const st = mk.st, n = mk.lines.length;
+  const rows = mk.lines.map((text, i) => {
+    const px = st === 'date' && i > 0 ? F * 0.66 : n > 1 ? F * (i ? 0.78 : 0.92) : F;
+    const track = px * (st === 'date' && i > 0 ? 0.1 : 0.07);
+    const cap = measure('H', px).actualBoundingBoxAscent || px * 0.72;
+    return { text, px, track, cap, w: trackedWidth(text, px, track) };
+  });
+  const gap = F * 0.3;
+  const inner = Math.max(...rows.map((r) => r.w));
+  const textH = rows.reduce((a, r) => a + r.cap, 0) + gap * (n - 1) + (st === 'date' ? F * 0.25 : 0);
+  const padX = st === 'plain' ? F * 0.15 : st === 'bars' ? F * 0.25 : st === 'double' ? F * 0.62 : F * 0.45;
+  const padY = st === 'plain' ? F * 0.12 : st === 'bars' ? F * 0.42 : st === 'double' ? F * 0.5 : F * 0.36;
+  return { F, rows, gap, w: inner + padX * 2, h: textH + padY * 2, padY };
+}
+
+/** The stamp's face in solid ink (ctx in points, origin at the centre). */
+function stampFace(g, mk, L) {
+  const { F, w, h } = L, st = mk.st;
+  const x0 = -w / 2, y0 = -h / 2;
+  const frame = (inset, lw, r) => { g.lineWidth = lw; g.beginPath(); g.roundRect(x0 + inset + lw / 2, y0 + inset + lw / 2, w - inset * 2 - lw, h - inset * 2 - lw, r); g.stroke(); };
+  if (st === 'box' || st === 'date') frame(0, F * 0.11, F * 0.06);
+  else if (st === 'double') { frame(0, F * 0.1, F * 0.05); frame(F * 0.2, F * 0.045, F * 0.03); }
+  else if (st === 'round') frame(0, F * 0.1, Math.min(h / 2, F * 0.55));
+  else if (st === 'bars') { g.fillRect(x0, y0, w, F * 0.15); g.fillRect(x0, -y0 - F * 0.15, w, F * 0.15); }
+  let y = y0 + L.padY;
+  L.rows.forEach((r, i) => {
+    if (st === 'date' && i === 1) { g.fillRect(x0 + F * 0.11, y - L.gap / 2 + F * 0.02, w - F * 0.22, F * 0.06); y += F * 0.25; }
+    y += r.cap;
+    g.font = fontCss(r.px);
+    let x = -r.w / 2;
+    for (const ch of r.text) { g.fillText(ch, x, y); x += measure(ch, r.px).width + r.track; }
+    y += L.gap;
+  });
+}
+
+const stampNoise = new Map();
+/** Where a rubber stamp doesn't print: pressure blotches, fine specks and a few bits of dust. Tiles every 48 pt. */
+function stampTexture(variant, R) {
+  const key = `${variant}|${R}`;
+  let c = stampNoise.get(key);
+  if (c) return c;
+  const P = 48, N = Math.round(P * R);
+  c = makeCanvas(N, N);
+  const g = c.getContext('2d');
+  const img = g.createImageData(N, N);
+  const rng = mulberry32(0x5ca1 + variant * 7907);
+  const G = 16, grid = new Float32Array(G * G);
+  for (let i = 0; i < grid.length; i++) grid[i] = rng();
+  const at = (a, b) => grid[((b + G) % G) * G + ((a + G) % G)];
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const gx = (x / N) * G, gy = (y / N) * G, ix = Math.floor(gx), iy = Math.floor(gy), fx = gx - ix, fy = gy - iy;
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const v = (at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx) * (1 - sy) + (at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx) * sy;
+    let a = clamp((v - 0.55) * 1.6, 0, 0.7);
+    if (rng() > 0.93) a = Math.max(a, 0.5 + rng() * 0.5);
+    img.data[(y * N + x) * 4 + 3] = Math.round(a * 255);
+  }
+  g.putImageData(img, 0, 0);
+  g.fillStyle = '#000';
+  for (let i = 0; i < 14; i++) { g.beginPath(); g.arc(rng() * N, rng() * N, (0.25 + rng() * 0.9) * R, 0, TAU); g.fill(); }
+  stampNoise.set(key, c);
+  return c;
+}
+
+const stampCache = new WeakMap();
+const previewCache = new Map();
+
+/** A stamp impression as an image (unrotated), with its size in points. */
+function stampImage(mk, scale) {
+  const ok = stampFontReady();
+  const L = stampLayout(mk);
+  const pad = 3;
+  const W = L.w + pad * 2, H = L.h + pad * 2;
+  const R = capScale(scale, W, H);
+  const cv = makeCanvas(W * R, H * R);
+  const g = cv.getContext('2d');
+  const rng = mulberry32(mk.seed);
+  const ink = STAMP_INKS[mk.c] || STAMP_INKS.red;
+  g.setTransform(R, 0, 0, R, (W / 2) * R, (H / 2) * R);
+  g.fillStyle = ink; g.strokeStyle = ink;
+  g.textBaseline = 'alphabetic';
+  stampFace(g, mk, L);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // Uneven pressure: one side (or corner) prints fainter.
+  const ang = rng() * TAU, faint = 0.25 + rng() * 0.45;
+  const cx = cv.width / 2, cy = cv.height / 2, ext = Math.hypot(cv.width, cv.height) / 2;
+  const pg = g.createLinearGradient(cx - Math.cos(ang) * ext, cy - Math.sin(ang) * ext, cx + Math.cos(ang) * ext, cy + Math.sin(ang) * ext);
+  pg.addColorStop(0, 'rgba(0,0,0,1)'); pg.addColorStop(0.55, 'rgba(0,0,0,0.9)'); pg.addColorStop(1, `rgba(0,0,0,${1 - faint})`);
+  g.globalCompositeOperation = 'destination-in';
+  g.fillStyle = pg;
+  g.fillRect(0, 0, cv.width, cv.height);
+  // Where the rubber didn't take ink.
+  const TR = Math.min(R, 8);
+  const pat = g.createPattern(stampTexture(mk.seed % 4, TR), 'repeat');
+  pat.setTransform(new DOMMatrix([R / TR, 0, 0, R / TR, rng() * 48 * R, rng() * 48 * R]));
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = pat;
+  g.fillRect(0, 0, cv.width, cv.height);
+  g.globalCompositeOperation = 'source-over';
+  return { cv, R, W, H, ok, bounce: rng() < 0.2 ? { dx: (rng() - 0.5) * 3, dy: (rng() - 0.5) * 2.4, a: 0.16 + rng() * 0.12 } : null };
+}
+
+function stamp(ctx, mk, scale) {
+  let img = stampCache.get(mk);
+  if (!img || img.scaleIn !== scale || img.ok !== stampFontReady()) { img = stampImage(mk, scale); img.scaleIn = scale; stampCache.set(mk, img); }
+  ctx.save();
+  ctx.translate(mk.x, mk.y);
+  ctx.rotate(mk.a || 0);
+  if (img.bounce) {
+    ctx.globalAlpha = img.bounce.a;
+    ctx.drawImage(img.cv, -img.W / 2 + img.bounce.dx, -img.H / 2 + img.bounce.dy, img.W, img.H);
+  }
+  ctx.globalAlpha = 0.93;
+  ctx.drawImage(img.cv, -img.W / 2, -img.H / 2, img.W, img.H);
+  ctx.restore();
+}
+
+/** A stamp drawn upright for the tray and the one in your hand: { canvas, W, H } (points). */
+export function stampPreview(spec, scale) {
+  const key = `${spec.st}|${spec.lines.join('/')}|${spec.c}|${spec.sz}|${spec.seed}|${scale}|${stampFontReady()}`;
+  let p = previewCache.get(key);
+  if (p) return p;
+  const img = stampImage({ ...spec, a: 0 }, scale);
+  p = { canvas: img.cv, W: img.W, H: img.H };
+  previewCache.set(key, p);
+  if (previewCache.size > 80) previewCache.delete(previewCache.keys().next().value);
+  return p;
+}
+
+// ── redaction ──────────────────────────────────────────────────────────
+
+/** Black marker (streaky passes, ragged ends, text faintly through in places) or tape (a near-solid box). */
+function redaction(ctx, mk) {
+  const rng = mulberry32(mk.seed);
+  for (let i = 0; i < mk.r.length; i += 4) {
+    const [x0, y0, x1, y1] = mk.r.slice(i, i + 4);
+    const h = y1 - y0;
+    if (mk.st === 'tape') {
+      const j = () => (rng() - 0.5) * 0.9;
+      ctx.fillStyle = '#0e0e10';
+      ctx.beginPath();
+      ctx.moveTo(x0 + j(), y0 - 0.4); ctx.lineTo(x1 + j(), y0 - 0.4 + j() * 0.3);
+      ctx.lineTo(x1 + j(), y1 + 0.4); ctx.lineTo(x0 + j(), y1 + 0.4 + j() * 0.3);
+      ctx.closePath(); ctx.fill();
+      continue;
+    }
+    const passes = h > 15 ? 3 : 2;
+    const bandH = h / passes;
+    for (let p = 0; p < passes; p++) {
+      const top = y0 - 0.5 + p * bandH - (p ? bandH * 0.18 : 0);
+      const bot = y0 + (p + 1) * bandH + (p === passes - 1 ? 0.6 : bandH * 0.12);
+      const sx = x0 + (rng() - 0.5) * 2.2, ex = x1 + (rng() - 0.5) * 2.2;
+      const drift = (rng() - 0.5) * 0.9; // the hand isn't perfectly level
+      const strips = Math.max(4, Math.round((bot - top) / 0.5));
+      const sh = (bot - top) / strips;
+      let dry = rng() < 0.5 ? Math.floor(rng() * strips) : -1;
+      for (let s = 0; s < strips; s++) {
+        const edge = s === 0 || s === strips - 1;
+        let a = 0.965 + rng() * 0.03;
+        if (s === dry || s === dry + 1) a = 0.8 + rng() * 0.08; // a dry streak along the stroke, where text can just show
+        if (edge) a *= 0.85;
+        const t = s / strips;
+        ctx.fillStyle = `rgba(16,17,22,${a.toFixed(3)})`;
+        const xs = sx + (rng() - 0.5) * 1.6 + Math.abs(t - 0.5) * 1.4, xe = ex + (rng() - 0.5) * 1.6 - Math.abs(t - 0.5) * 1.4;
+        ctx.beginPath();
+        ctx.moveTo(xs, top + s * sh); ctx.lineTo(xe, top + s * sh + drift);
+        ctx.lineTo(xe, top + (s + 1) * sh + drift); ctx.lineTo(xs, top + (s + 1) * sh);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+  }
 }
 
 /** Draw one non-type mark (ctx is in page points; multiply is set here). */
 export function drawPropMark(ctx, mk, scale) {
   ctx.save();
   ctx.globalCompositeOperation = 'multiply';
-  if (mk.k === 'd') stroke(ctx, mk, scale);
+  if (mk.k === 'sp') stamp(ctx, mk, scale);
+  else if (mk.k === 'rd') { ctx.globalCompositeOperation = 'source-over'; redaction(ctx, mk); } // covers, rather than tints
+  else if (mk.k === 'd') stroke(ctx, mk, scale);
   else if (mk.s === 'ring') ring(ctx, mk);
   else if (mk.s === 'drop') drops(ctx, mk);
   else if (mk.s === 'splash') splash(ctx, mk);

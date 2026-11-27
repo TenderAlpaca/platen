@@ -96,6 +96,8 @@ export class Input {
     else if (altOnly && !e.shiftKey && e.code === 'KeyI') sc = ['shuttle'];
     else if (altOnly && !e.shiftKey && e.code === 'KeyL') sc = ['lcd'];
     else if (mod && !e.altKey && (k === '0' || e.code === 'Digit0')) sc = ['fit'];
+    else if (mod && !e.altKey && (k === '=' || k === '+' || e.code === 'Equal' || e.code === 'NumpadAdd')) sc = ['zoomStep', 1];
+    else if (mod && !e.altKey && (k === '-' || k === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract')) sc = ['zoomStep', -1];
     if (sc) {
       e.preventDefault();
       this.focus();

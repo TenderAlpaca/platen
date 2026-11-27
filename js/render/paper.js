@@ -146,7 +146,8 @@ export function paintPaper(ctx, pg, r, scale, type = pg.paper) {
   ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 
   // Fine grain and fibres.
-  const gs = grainSource(type, variant, scale);
+  // Baked at most 12 px per point (as fine as it ever was) and stretched when zoomed in further.
+  const gs = grainSource(type, variant, Math.min(scale, 12));
   const gp = ctx.createPattern(gs, 'repeat');
   gp.setTransform(new DOMMatrix([GRAIN_PT / gs.width, 0, 0, GRAIN_PT / gs.height, -offX, -offY]));
   ctx.fillStyle = gp;

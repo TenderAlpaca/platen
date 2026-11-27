@@ -124,6 +124,16 @@ export class Hammer {
     return this.dirty || this.bars.length > 0 || !!this.jammed || this.fades.length > 0 || this.flicker > 0 || this.persistent;
   }
 
+  /** How visible the mechanism is at this zoom: fully up to 300 %, gone from 500 %. */
+  visibility() { return clamp((5 - this.app.camera.k / 1.5) / 2, 0, 1); }
+
+  /** Zoom changed: update the fade now, even if nothing is moving. */
+  zoomed() {
+    const show = this.visibility();
+    if (show !== this.shown) { this.canvas.style.opacity = String(show); this.shown = show; }
+    this.dirty = true;
+  }
+
   frame(now) {
     if (!this.active) return false;
     const ctx = this.ctx;
@@ -143,6 +153,16 @@ export class Hammer {
     const z = cam.k / 1.5;
     const vh = innerHeight;
     const Lbase = clamp(vh * 0.62, 300, 760);
+    // Zoomed far in, the typebar or type element would cover the screen: it fades out and you watch the ink land.
+    const show = this.visibility();
+    if (show !== this.shown) { this.canvas.style.opacity = String(show); this.shown = show; }
+    if (show === 0) {
+      this.bars = this.bars.filter((b) => !b.cancelled && now - b.start < b.rise + b.ret);
+      this.fades = this.fades.filter((f) => now - f.t0 < f.dur);
+      if (this.jammed?.freeing && now - this.jammed.freeing >= 220) this.jammed = null;
+      this.flicker = 0;
+      return true;
+    }
 
     if (this.kind === 'element') this.drawElement(ctx, now, S, z);
     else if (this.kind === 'daisy') this.drawDaisy(ctx, now, S, z);

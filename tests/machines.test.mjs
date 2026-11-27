@@ -241,4 +241,29 @@ ok(MACHINES.every((m) => DESKS[m.theme.desk]), 'every desk exists');
   ok(D3.state.page === 0 && D3.state.y0 + D3.state.half * 6 < yText + 40, 'reinsert ignores coffee rings when finding the last line');
 }
 
+// Stamps and redaction.
+{
+  const doc = createDoc({ id: 'sr', title: 't', machine: 'underwood', seed: 9 });
+  const D = new Derivation(doc);
+  let t = 1;
+  for (const ch of 'Agent John Smith met us') D.append(ch === ' ' ? { t: t++, k: 'space' } : { t: t++, k: 'strike', ch, m: 'underwood', ribbon: 'black', p: 1, seed: t });
+  const st = D.state.pages[0].marks.filter((m) => m.k === 's');
+  const y = st[0].y, J = st.find((m) => m.ch === 'J'), h = st.filter((m) => m.ch === 'h').at(-1);
+  // Bar over "John Smith".
+  D.append({ t: t++, k: 'redact', st: 'marker', r: [J.x - 1, y - 10, h.x + 7.2 + 1, y + 3.5], seed: 77 });
+  ok(docText(D.state) === 'Agent ██████████ met us', `redacted text export: ${JSON.stringify(docText(D.state))}`);
+  D.append({ t: t++, k: 'stamp', st: 'double', lines: ['TOP SECRET'], c: 'red', x: 300, y: 200, a: -0.061, sz: 1, seed: 5 });
+  D.append({ t: t++, k: 'stamp', st: 'nope', lines: ['X'], c: 'red', x: 1, y: 1, seed: 1 });
+  D.append({ t: t++, k: 'stamp', st: 'box', lines: ['X'], c: 'chartreuse', x: 1, y: 1, seed: 1 });
+  const pm = D.state.pages[0].marks.filter((m) => m.k === 'sp' || m.k === 'rd');
+  ok(pm.length === 2, `one bar, one stamp; bad style and ink ignored (${pm.length})`);
+  ok(docText(D.state) === 'Agent ██████████ met us', 'stamps never show up in the text');
+  const rt = doc.events.map((e) => decodeEvent(JSON.parse(JSON.stringify(encodeEvent(e)))));
+  const D2 = new Derivation({ ...doc, events: rt });
+  const pm2 = D2.state.pages[0].marks.filter((m) => m.k === 'sp' || m.k === 'rd');
+  ok(JSON.stringify(pm2.map(({ i, ...m }) => m)) === JSON.stringify(pm.map(({ i, ...m }) => m)), 'stamps and bars survive encode/decode exactly');
+  const bb = markBBox(pm[1]);
+  ok(bb.x < 300 - 60 && bb.x + bb.w > 300 + 60, 'stamp box is generous');
+}
+
 console.log(fails ? `\n${fails} FAILED` : '\nall passed');
