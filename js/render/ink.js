@@ -1,0 +1,586 @@
+// Glyph atlas and the strike-stamping pipeline.
+// glyph → placement jitter → density → uneven inking → ribbon texture → defects → bleed → multiply.
+// Every random value comes from mulberry32 seeded with the strike's stored seed.
+
+import { mulberry32, clamp, makeCanvas } from '../util.js';
+import { MACHINES, machineById, fontSizeFor, isNative, decompose, INK_COLORS, PAPERS, propWidth } from '../profiles.js';
+import { paintPaper } from './paper.js';
+import { markBBox } from '../model.js';
+import { drawPropMark } from './marks.js';
+
+const PAD_PT = 2.4;
+const VARIANTS = 6;
+const COUNTERS = { e: [0.5, -0.36], o: [0.5, -0.27], a: [0.47, -0.17], g: [0.5, -0.3] };
+const GENERIC = 'monospace';
+
+let FILTER_OK = null;
+function filterSupported() {
+  if (FILTER_OK != null) return FILTER_OK;
+  try {
+    const c = makeCanvas(8, 8).getContext('2d');
+    c.filter = 'blur(1px)';
+    FILTER_OK = c.filter === 'blur(1px)';
+  } catch { FILTER_OK = false; }
+  return FILTER_OK;
+}
+
+/** Blur `src` onto `dst` (same size), with a multi-tap fallback where ctx.filter is unsupported. */
+function blurInto(dstCtx, src, px) {
+  if (px <= 0.05) { dstCtx.drawImage(src, 0, 0); return; }
+  if (filterSupported()) {
+    dstCtx.filter = `blur(${px.toFixed(2)}px)`;
+    dstCtx.drawImage(src, 0, 0);
+    dstCtx.filter = 'none';
+    return;
+  }
+  const taps = [[0, 0, 0.36], [px, 0, 0.16], [-px, 0, 0.16], [0, px, 0.16], [0, -px, 0.16]];
+  const a0 = dstCtx.globalAlpha;
+  for (const [dx, dy, w] of taps) { dstCtx.globalAlpha = a0 * w * 1.6; dstCtx.drawImage(src, dx, dy); }
+  dstCtx.globalAlpha = a0;
+}
+
+export class InkEngine {
+  constructor() {
+    this.glyphs = new Map();
+    this.sprites = new Map();
+    this.spritePx = 0;
+    this.spriteBudget = 9e6;
+    this.coverage = new Map();
+    this.textures = new Map();
+    this.fontsLoaded = new Set();
+    this.generation = 0;
+  }
+
+  families() {
+    const s = new Set();
+    for (const m of MACHINES) { s.add(m.font.family); m.font.fallbacks.forEach((f) => s.add(f)); }
+    return [...s];
+  }
+
+  /** Load every typewriter face (with its Latin-extended subset) before rasterizing. */
+  async loadFonts(timeoutMs = 6000) {
+    if (!document.fonts) return;
+    const text = 'AaBbQq0123ÁÉÍÓÖŐÚÜŰáéíóöőúüűàèìòùäçÄÜ´˝¨`^~ˇ˘˚¸';
+    const jobs = this.families().map((f) =>
+      document.fonts.load(`400 24px "${f}"`, text).then((faces) => { if (faces && faces.length) this.fontsLoaded.add(f); }).catch(() => {}),
+    );
+    for (const m of MACHINES) if (m.font.italic) jobs.push(document.fonts.load(`italic 400 24px "${m.font.family}"`, text).catch(() => {}));
+    await Promise.race([Promise.all(jobs), new Promise((r) => setTimeout(r, timeoutMs))]);
+  }
+
+  /** Clear rasterized glyphs (e.g. after a late font load). */
+  invalidate() {
+    this.glyphs.clear(); this.sprites.clear(); this.spritePx = 0; this.coverage.clear(); this.generation++;
+  }
+
+  /** True if `family` itself has a glyph for `ch` (compare against two different fallbacks). */
+  hasGlyph(family, ch) {
+    const key = family + '|' + ch;
+    if (this.coverage.has(key)) return this.coverage.get(key);
+    let ok = false;
+    if (this.fontsLoaded.has(family) || (document.fonts && document.fonts.check(`24px "${family}"`, ch))) {
+      if (ch.charCodeAt(0) < 128 && this.fontsLoaded.has(family)) ok = true;
+      else {
+        const c = makeCanvas(48, 48).getContext('2d', { willReadFrequently: true });
+        const probe = (fb) => {
+          c.clearRect(0, 0, 48, 48);
+          c.font = `32px "${family}", ${fb}`;
+          c.fillStyle = '#000';
+          c.textBaseline = 'alphabetic';
+          c.fillText(ch, 4, 36);
+          const d = c.getImageData(0, 0, 48, 48).data;
+          let h = 0;
+          for (let i = 3; i < d.length; i += 4) h = (h * 31 + d[i]) >>> 0;
+          return h + ':' + c.measureText(ch).width.toFixed(2);
+        };
+        ok = probe('serif') === probe('sans-serif');
+      }
+    }
+    this.coverage.set(key, ok);
+    return ok;
+  }
+
+  faceFor(prof, ch) {
+    if (this.hasGlyph(prof.font.family, ch)) return prof.font.family;
+    for (const f of prof.font.fallbacks) if (this.hasGlyph(f, ch)) return f;
+    return null;
+  }
+
+  /** Coverage report for a machine: characters it needs that no face can draw natively. */
+  coverageReport(prof) {
+    const needed = [...new Set(['ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', prof.charset.native].join(''))];
+    const missing = needed.filter((c) => !this.hasGlyph(prof.font.family, c));
+    return { machine: prof.id, family: prof.font.family, missing };
+  }
+
+  /**
+   * Rasterize a glyph (alpha only, black) at `R` px per point.
+   * face 1 = the machine's italic shuttle; wPt = proportional advance width.
+   */
+  glyph(m, cpi, ch, R, faceIdx = 0, wPt = 0) {
+    const key = `${m}|${cpi}|${ch}|${R}|${faceIdx}|${wPt}`;
+    let g = this.glyphs.get(key);
+    if (g) return g;
+    const prof = machineById(m);
+    const fs = fontSizeFor(prof, cpi);
+    const pitch = wPt || 72 / cpi;
+    const style = faceIdx && prof.font.italic ? 'italic ' : '';
+    const W = Math.ceil((pitch + PAD_PT * 2) * R), H = Math.ceil((fs * 1.75 + PAD_PT * 2) * R);
+    const c = makeCanvas(W, H);
+    const ctx = c.getContext('2d');
+    const ox = PAD_PT * R, oy = (PAD_PT + fs * 1.25) * R;
+    ctx.fillStyle = '#000';
+    ctx.textBaseline = 'alphabetic';
+    const xs = prof.font.xScale || 1;
+    const ys = prof.font.yScale || 1; // taller or squatter type than the face draws
+    const draw = (text, face, dx = 0, dy = 0, sy = 1) => {
+      const fam = face ? `"${face}", ` : '';
+      ctx.font = `${style}${prof.font.weight} ${fs * R}px ${fam}"Courier Prime", ${GENERIC}`;
+      const w = ctx.measureText(text).width * xs;
+      ctx.save();
+      ctx.translate(ox + (pitch * R - w) / 2 + dx * R, oy + dy * R);
+      ctx.scale(xs, sy * ys);
+      ctx.fillText(text, 0, 0);
+      const spread = prof.font.spreadPt || 0;
+      if (spread > 0) {
+        // Ink gain: the slug presses ink slightly beyond the drawn outline.
+        ctx.strokeStyle = '#000';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = spread * 2 * R;
+        ctx.strokeText(text, 0, 0);
+      }
+      ctx.restore();
+    };
+    const native = isNative(prof, ch);
+    const face = this.faceFor(prof, ch);
+    const d = decompose(ch);
+    if (native && face === prof.font.family) {
+      draw(ch, face);
+    } else if (d && (!native || face !== prof.font.family)) {
+      // Synthesize: base letter plus accent mark(s) as an overstrike.
+      draw(d.base, this.faceFor(prof, d.base) || prof.font.family);
+      const upper = d.base !== d.base.toLowerCase();
+      d.accents.forEach((acc, i) => {
+        const af = this.faceFor(prof, acc);
+        const below = d.below[i];
+        draw(acc, af, 0, below ? 0 : (upper ? -fs * 0.2 : 0), upper && !below ? 0.85 : 1);
+      });
+    } else {
+      draw(ch, face);
+    }
+    const st = prof.font.stroke;
+    if (st) this._impression(c, st, R);
+    g = { canvas: c, ox, oy, R, fs, pitch };
+    this.glyphs.set(key, g);
+    return g;
+  }
+
+  /**
+   * How the slug meets the paper, as stroke shaping (alpha-only glyph canvas):
+   * erode sideways to slim the upright strokes, then grow downward (and a
+   * little upward) so horizontal strokes print heavy — heaviest at the bottom.
+   * st: { thinX, down, up } in points.
+   */
+  _impression(c, st, R) {
+    const W = c.width, H = c.height;
+    const ctx = c.getContext('2d');
+    const copy = () => { const t = makeCanvas(W, H); t.getContext('2d').drawImage(c, 0, 0); return t; };
+    const ex = (st.thinX || 0) * R;
+    if (ex > 0.05) {
+      const base = copy();
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(base, -ex, 0);
+      ctx.drawImage(base, ex, 0);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+    const grow = (px, dir) => {
+      if (px <= 0.05) return;
+      const base = copy();
+      const n = Math.max(1, Math.ceil(px));
+      for (let k = 1; k <= n; k++) ctx.drawImage(base, 0, dir * (px * k) / n);
+    };
+    grow((st.down || 0) * R, 1);
+    grow((st.up || 0) * R, -1);
+  }
+
+  ribbonTexture(variant, strength, R) {
+    const key = `${variant}|${strength.toFixed(2)}|${R}`;
+    let t = this.textures.get(key);
+    if (t) return t;
+    const N = Math.round(18 * R);
+    t = makeCanvas(N, N);
+    const ctx = t.getContext('2d');
+    const img = ctx.createImageData(N, N);
+    const rng = mulberry32(0xbeef ^ (variant * 2654435761));
+    const period = 0.92 * R; // thread spacing
+    const phx = rng() * period, phy = rng() * period;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const wx = Math.sin(((x + phx) / period) * Math.PI * 2);
+      const wy = Math.sin(((y + phy) / period) * Math.PI * 2);
+      const weave = 0.5 + 0.5 * wx * wy; // over/under threads
+      const speck = rng();
+      let v = 0.85 + 0.12 * (weave - 0.5) * 2 + (speck - 0.5) * 0.38;
+      if (speck > 0.985) v -= 0.5; // dry spots
+      v = 1 - strength * (1 - clamp(v, 0, 1));
+      const i = (y * N + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = 0;
+      img.data[i + 3] = Math.round(clamp(v, 0, 1) * 255);
+    }
+    ctx.putImageData(img, 0, 0);
+    this.textures.set(key, t);
+    return t;
+  }
+
+  /** A baked, inked sprite: defects, uneven mask, texture, colour, bleed. */
+  sprite(o) {
+    const key = `${o.m}|${o.cpi}|${o.ch}|${o.color}|${o.variant}|${o.imp}|${o.bleedMul}|${o.carbon ? 1 : 0}|${o.R}|${o.f || 0}|${o.w || 0}|${o.hs || 0}`;
+    let s = this.sprites.get(key);
+    if (s) { this.sprites.delete(key); this.sprites.set(key, s); return s; }
+    const prof = machineById(o.m);
+    const g = this.glyph(o.m, o.cpi, o.ch, o.R, o.f || 0, o.w || 0);
+    const { R } = o;
+    const W = g.canvas.width, H = g.canvas.height;
+    const c1 = makeCanvas(W, H);
+    const x1 = c1.getContext('2d');
+    x1.drawImage(g.canvas, 0, 0);
+    const imp = o.imp;
+    const pitchPx = g.pitch * R, fsPx = g.fs * R;
+    if (!o.carbon) {
+      const def = prof.defects[o.ch];
+      if (def && imp > 0) {
+        if (def.chips) {
+          x1.globalCompositeOperation = 'destination-out';
+          const cr = mulberry32(o.ch.charCodeAt(0) * 977);
+          for (const ch of def.chips) {
+            const cx = g.ox + ch.x * pitchPx, cy = g.oy + ch.y * fsPx;
+            const r = ch.r * R * (0.55 + 0.45 * imp);
+            x1.beginPath();
+            for (let k = 0; k <= 10; k++) {
+              const a = (k / 10) * Math.PI * 2;
+              const rr = r * (0.75 + cr() * 0.45);
+              k ? x1.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr) : x1.moveTo(cx + rr, cy);
+            }
+            x1.fill();
+          }
+        }
+        if (def.fillCounter && COUNTERS[o.ch]) {
+          x1.globalCompositeOperation = 'source-over';
+          const [fx, fy] = COUNTERS[o.ch];
+          const amt = def.fillCounter * (0.5 + 0.5 * imp);
+          const cx = g.ox + fx * pitchPx, cy = g.oy + fy * fsPx;
+          const rx = pitchPx * 0.2 * amt + R * 0.2, ry = fsPx * 0.12 * amt + R * 0.2;
+          const br = mulberry32(o.ch.charCodeAt(0) * 31);
+          x1.fillStyle = 'rgba(0,0,0,0.92)';
+          x1.beginPath();
+          for (let k = 0; k <= 12; k++) {
+            const a = (k / 12) * Math.PI * 2;
+            const j = 0.8 + br() * 0.35;
+            k ? x1.lineTo(cx + Math.cos(a) * rx * j, cy + Math.sin(a) * ry * j) : x1.moveTo(cx + rx * j, cy);
+          }
+          x1.fill();
+        }
+        if (def.faint) this._sideMask(x1, W, H, def.faint, 0.6 * imp);
+      }
+      // Half-shifted capital: the slug meets the platen high, so its top barely prints.
+      if (o.hs) this._sideMask(x1, W, H, 'top', 0.85, g);
+      const um = prof.ink.unevenMask;
+      if (um !== 'none') this._sideMask(x1, W, H, { top: 'bottom', bottom: 'top', left: 'left', right: 'right' }[um], 0.42 * imp, g);
+      if (!prof.ink.film) {
+        const tex = this.ribbonTexture(o.variant, 0.55 + 0.45 * imp, R);
+        x1.globalCompositeOperation = 'destination-in';
+        const pat = x1.createPattern(tex, 'repeat');
+        x1.fillStyle = pat;
+        x1.fillRect(0, 0, W, H);
+      }
+    }
+    // Colour.
+    x1.globalCompositeOperation = 'source-in';
+    x1.fillStyle = INK_COLORS[o.color] || INK_COLORS.black;
+    x1.fillRect(0, 0, W, H);
+    x1.globalCompositeOperation = 'source-over';
+    // Bleed: a soft halo plus a sharper core.
+    const c2 = makeCanvas(W, H);
+    const x2 = c2.getContext('2d');
+    const bleedPt = o.carbon ? 0.62 : prof.ink.bleedPx * 0.75 * o.bleedMul;
+    if (o.carbon) {
+      x2.globalAlpha = 0.4;
+      x2.drawImage(c1, 0.28 * R, 0.12 * R);
+      x2.globalAlpha = 1;
+      blurInto(x2, c1, bleedPt * R);
+    } else {
+      x2.globalAlpha = 0.66;
+      blurInto(x2, c1, bleedPt * R);
+      x2.globalAlpha = 0.82;
+      x2.drawImage(c1, 0, 0);
+      x2.globalAlpha = 1;
+      // Feathering: nibble the edges with fine noise.
+      const feather = this.ribbonTexture((o.variant + 3) % VARIANTS, 0.24 * imp, R);
+      x2.globalCompositeOperation = 'destination-in';
+      x2.fillStyle = x2.createPattern(feather, 'repeat');
+      x2.fillRect(0, 0, W, H);
+      x2.globalCompositeOperation = 'source-over';
+    }
+    s = { canvas: c2, ox: g.ox, oy: g.oy, R };
+    this.sprites.set(key, s);
+    this.spritePx += W * H;
+    while (this.spritePx > this.spriteBudget && this.sprites.size > 1) {
+      const [k0, v0] = this.sprites.entries().next().value;
+      this.sprites.delete(k0);
+      this.spritePx -= v0.canvas.width * v0.canvas.height;
+    }
+    return s;
+  }
+
+  _sideMask(ctx, W, H, faintSide, k, g) {
+    let gr;
+    const top = g ? g.oy - g.fs * g.R * 0.75 : 0, bot = g ? g.oy + g.fs * g.R * 0.1 : H;
+    if (faintSide === 'top') gr = ctx.createLinearGradient(0, top, 0, bot);
+    else if (faintSide === 'bottom') gr = ctx.createLinearGradient(0, bot, 0, top);
+    else if (faintSide === 'left') gr = ctx.createLinearGradient(W * 0.2, 0, W * 0.8, 0);
+    else gr = ctx.createLinearGradient(W * 0.8, 0, W * 0.2, 0);
+    gr.addColorStop(0, `rgba(0,0,0,${1 - k})`);
+    gr.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** Deterministic per-strike placement and density. */
+  strikeParams(mk) {
+    const prof = machineById(mk.m);
+    const rng = mulberry32(mk.seed);
+    const imp = mk.imp ?? 0.8;
+    const j = prof.jitter;
+    const def = prof.defects[mk.ch] || {};
+    const upper = mk.ch !== mk.ch.toLowerCase();
+    const dy = (rng() * 2 - 1) * j.baselinePt * imp + (upper ? j.capsBaselineOffsetPt * imp : 0) + (def.baselinePt || 0) * imp
+      + (mk.oy || 0) - (mk.hs ? 1.7 : 0);
+    const rot = ((rng() * 2 - 1) * j.rotationDeg * imp + (def.rotationDeg || 0) * imp) * Math.PI / 180;
+    const dx = (rng() * 2 - 1) * j.xPt * imp + (def.xPt || 0) * imp + (mk.ox || 0);
+    const variance = 1 + (rng() * 2 - 1) * prof.ink.variance * imp;
+    const pressure = 1 - prof.ink.pressureSensitivity * (1 - (mk.p ?? 1));
+    const density = clamp(prof.ink.baseDensity * pressure * (mk.rl ?? 1) * variance, 0.06, 1);
+    const variant = Math.floor(rng() * VARIANTS);
+    const smearDir = rng() * 2 - 1;
+    return { dx, dy, rot, density, variant, smearDir };
+  }
+
+  atlasRes(scale) { return scale > 4.5 ? 8 : 4; }
+
+  /** Bake common sprites for a machine in idle time, so first strikes don't hitch. */
+  prewarm(m, cpi, imp, paperType, scale) {
+    const R = this.atlasRes(scale);
+    const paper = PAPERS[paperType] || PAPERS.bond;
+    const prof = machineById(m);
+    const chars = 'etaoinshrdlucmfwypvbgkjqxzETAOINSHRDLUCMFWYPVBGKJQXZ.,;:\'"-!?()0123456789';
+    const jobs = [];
+    for (const ch of chars) for (let v = 0; v < VARIANTS; v++) jobs.push([ch, v]);
+    const token = (this.prewarmToken = (this.prewarmToken || 0) + 1);
+    const step = (deadline) => {
+      if (token !== this.prewarmToken) return;
+      while (jobs.length && (deadline ? deadline.timeRemaining() > 2 : true)) {
+        const [ch, variant] = jobs.shift();
+        this.sprite({ m, cpi, ch, color: 'black', variant, imp: Math.round(imp * 10) / 10, bleedMul: paper.bleedMul, carbon: false, R, w: propWidth(prof, ch) || 0 });
+        if (!deadline) break;
+      }
+      if (jobs.length) {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 500 });
+        else setTimeout(() => step(null), 16);
+      }
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(step, { timeout: 500 });
+    else setTimeout(() => step(null), 16);
+  }
+
+  /** Draw any mark. `ctx` maps page points to device pixels. */
+  drawMark(ctx, mk, pg, scale, opts = {}) {
+    // Coffee and pencil don't go through carbon paper.
+    if (mk.k === 'st' || mk.k === 'd') { if (!opts.carbon) drawPropMark(ctx, mk, scale); return; }
+    if (mk.k === 's') this.stampStrike(ctx, mk, pg, scale, opts);
+    else if (opts.carbon) this.carbonSmudge(ctx, mk);
+    else if (mk.k === 'f') this.stampFluid(ctx, mk, scale);
+    else if (mk.k === 'l') this.stampLift(ctx, mk, pg, scale, opts);
+  }
+
+  stampStrike(ctx, mk, pg, scale, opts = {}) {
+    const R = this.atlasRes(scale);
+    const P = this.strikeParams(mk);
+    const paper = PAPERS[pg.paper] || PAPERS.bond;
+    const imp = Math.round((mk.imp ?? 0.8) * 10) / 10;
+    const color = opts.carbon ? (opts.carbonColor || 'carbonBlue') : (INK_COLORS[mk.rb] ? mk.rb : 'black');
+    const sp = this.sprite({ m: mk.m, cpi: mk.cpi, ch: mk.ch, color, variant: opts.carbon ? 0 : P.variant, imp, bleedMul: opts.carbon ? 1 : paper.bleedMul, carbon: !!opts.carbon, R, f: mk.f, w: mk.w, hs: opts.carbon ? 0 : mk.hs });
+    const w = sp.canvas.width / R, h = sp.canvas.height / R;
+    ctx.save();
+    ctx.translate(mk.x + P.dx, mk.y + P.dy);
+    if (P.rot) ctx.rotate(P.rot);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = P.density * (opts.carbon ? 0.82 : 1);
+    ctx.drawImage(sp.canvas, -sp.ox / R, -sp.oy / R, w, h);
+    if (mk.smear > 0 && !opts.carbon) {
+      // Typing on wet correction fluid drags pigment sideways.
+      ctx.globalAlpha = P.density * 0.4 * mk.smear;
+      ctx.drawImage(sp.canvas, -sp.ox / R + P.smearDir * 0.9 * mk.smear, -sp.oy / R + 0.25, w * 1.08, h);
+      ctx.globalAlpha = 0.14 * mk.smear;
+      ctx.fillStyle = '#6d6a63';
+      ctx.beginPath();
+      ctx.ellipse(mk.cpi ? 36 / mk.cpi : 3.6, -4, 4.4, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  stampFluid(ctx, mk, scale) {
+    const rng = mulberry32(mk.seed);
+    const x0 = mk.x0 - 0.35 - rng() * 0.5, x1 = mk.x1 + 0.35 + rng() * 0.5;
+    const top = mk.y - 10.2 - rng() * 0.8, bot = mk.y + 3 + rng() * 0.8;
+    const path = new Path2D();
+    const w = x1 - x0, h = bot - top;
+    const n = Math.max(14, Math.round(w * 1.6 + 10));
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      // Superellipse perimeter around the box, with a wobbly radius.
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const sx = Math.sign(ca) * Math.pow(Math.abs(ca), 0.35), sy = Math.sign(sa) * Math.pow(Math.abs(sa), 0.35);
+      const wob = 1 + (rng() - 0.5) * 0.09;
+      pts.push([x0 + w / 2 + sx * (w / 2) * wob, top + h / 2 + sy * (h / 2) * (1 + (rng() - 0.5) * 0.12)]);
+    }
+    for (let i = 0; i <= n; i++) {
+      const p = pts[i % n], q = pts[(i + 1) % n];
+      const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+      i === 0 ? path.moveTo(mx, my) : path.quadraticCurveTo(p[0], p[1], mx, my);
+    }
+    path.closePath();
+    ctx.save();
+    // Soft shadow on the lower right: the patch is slightly raised.
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.translate(0.3, 0.45);
+    if (filterSupported()) ctx.filter = `blur(${(0.5 * scale).toFixed(2)}px)`;
+    ctx.fillStyle = 'rgba(96,84,60,0.22)';
+    ctx.fill(path);
+    ctx.filter = 'none';
+    ctx.translate(-0.3, -0.45);
+    // Body.
+    ctx.globalCompositeOperation = 'source-over';
+    const tint = Math.round(rng() * 4);
+    ctx.fillStyle = `rgb(${252 - tint},${251 - tint},${245 - tint})`;
+    ctx.globalAlpha = 0.97;
+    ctx.fill(path);
+    ctx.globalAlpha = 1;
+    // Brush texture.
+    ctx.clip(path);
+    ctx.lineCap = 'round';
+    const strokes = 5 + Math.round(rng() * 5);
+    for (let i = 0; i < strokes; i++) {
+      const yy = top + rng() * h;
+      ctx.strokeStyle = rng() < 0.5 ? 'rgba(255,255,255,0.55)' : 'rgba(170,160,135,0.12)';
+      ctx.lineWidth = 0.15 + rng() * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 1, yy);
+      ctx.bezierCurveTo(x0 + w * 0.3, yy + (rng() - 0.5) * 1.5, x0 + w * 0.7, yy + (rng() - 0.5) * 1.5, x1 + 1, yy + (rng() - 0.5));
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Raised ridge and a highlight edge.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(130,118,92,0.24)';
+    ctx.lineWidth = 0.22;
+    ctx.stroke(path);
+    ctx.translate(-0.12, -0.14);
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = 0.18;
+    ctx.stroke(path);
+    ctx.restore();
+  }
+
+  stampLift(ctx, mk, pg, scale, opts = {}) {
+    const rng = mulberry32(mk.seed);
+    const tgt = mk.target >= 0 ? pg.marks[mk.target] : null;
+    const T = ctx.getTransform();
+    if (tgt) {
+      const bb = markBBox(tgt);
+      const dx0 = Math.floor(T.a * bb.x + T.e), dy0 = Math.floor(T.d * bb.y + T.f);
+      const dx1 = Math.ceil(T.a * (bb.x + bb.w) + T.e), dy1 = Math.ceil(T.d * (bb.y + bb.h) + T.f);
+      const W = dx1 - dx0, H = dy1 - dy0;
+      if (W > 0 && H > 0 && W < 4096 && H < 4096) {
+        const tmp = makeCanvas(W, H);
+        const tc = tmp.getContext('2d');
+        tc.setTransform(T.a, 0, 0, T.d, T.e - dx0, T.f - dy0);
+        paintPaper(tc, pg, bb, scale, opts.paperType || pg.paper);
+        const mask = makeCanvas(W, H);
+        const mc = mask.getContext('2d');
+        mc.setTransform(T.a, 0, 0, T.d, T.e - dx0, T.f - dy0);
+        const R = this.atlasRes(scale);
+        const g = this.glyph(tgt.m, tgt.cpi, tgt.ch, R, tgt.f || 0, tgt.w || 0);
+        const P = this.strikeParams(tgt);
+        mc.translate(tgt.x + P.dx, tgt.y + P.dy);
+        if (P.rot) mc.rotate(P.rot);
+        const gw = g.canvas.width / R, gh = g.canvas.height / R;
+        if (filterSupported()) mc.filter = `blur(${(0.3 * scale).toFixed(2)}px)`;
+        for (let i = 0; i < 3; i++) mc.drawImage(g.canvas, -g.ox / R, -g.oy / R, gw, gh);
+        mc.filter = 'none';
+        tc.setTransform(1, 0, 0, 1, 0, 0);
+        tc.globalCompositeOperation = 'destination-in';
+        tc.drawImage(mask, 0, 0);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 0.85;
+        ctx.drawImage(tmp, dx0, dy0);
+        ctx.restore();
+      }
+    }
+    // Slightly roughened paper where the tape touched.
+    const pitch = 72 / (mk.cpi || 10);
+    ctx.save();
+    for (let i = 0; i < 26; i++) {
+      const px = mk.x + rng() * pitch, py = mk.y - 9 + rng() * 11;
+      const light = rng() < 0.6;
+      ctx.globalCompositeOperation = light ? 'source-over' : 'multiply';
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.22)' : 'rgba(150,140,120,0.08)';
+      ctx.fillRect(px, py, 0.25 + rng() * 0.35, 0.2 + rng() * 0.3);
+    }
+    ctx.restore();
+  }
+
+  /** Carbon copies don't get correction fluid or lift-off; they get finger smudges instead. */
+  carbonSmudge(ctx, mk) {
+    const rng = mulberry32(mk.seed ^ 0xc0ffee);
+    const x = mk.k === 'f' ? (mk.x0 + mk.x1) / 2 : mk.x + 3;
+    const y = mk.y - 4 + (rng() - 0.5) * 8;
+    const r = 4 + rng() * 7;
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(40,50,100,${0.05 + rng() * 0.05})`);
+    g.addColorStop(1, 'rgba(40,50,100,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.4, r, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Random smudges on a carbon page from where the paper was handled. */
+  carbonHandling(ctx, pg) {
+    const rng = mulberry32(pg.seed ^ 0x5eed);
+    const n = 3 + Math.floor(rng() * 4);
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    for (let i = 0; i < n; i++) {
+      const edge = rng() < 0.7;
+      const x = edge ? (rng() < 0.5 ? 10 + rng() * 40 : pg.w - 10 - rng() * 40) : rng() * pg.w;
+      const y = rng() * pg.h;
+      const r = 6 + rng() * 12;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, `rgba(40,50,100,${0.03 + rng() * 0.04})`);
+      g.addColorStop(1, 'rgba(40,50,100,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r * 1.5, r, rng() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
