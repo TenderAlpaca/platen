@@ -33,6 +33,10 @@ const ICONS = {
   loupe: S('<circle cx="8.4" cy="8.4" r="5.2"/><path d="M12.2 12.2 17 17"/><path d="M6 6.6a3 3 0 0 1 2-1.4"/>'),
   gauge: S('<rect x="2.6" y="6.4" width="14.8" height="7.2" rx="1"/><path d="M5.2 6.4v2.6M7.6 6.4v1.6M10 6.4v2.6M12.4 6.4v1.6M14.8 6.4v2.6"/>'),
   // A stiff type brush: bristles under a wooden back.
+  // A dial with its needle.
+  speedo: S('<path d="M3.4 14a6.6 6.6 0 1 1 13.2 0"/><path d="M10 14l3.4-4.4"/><circle cx="10" cy="14" r="1.1" fill="currentColor" stroke="none"/><path d="M5.3 9.3l.9.7M10 7.1v1.1M14.7 9.3l-.9.7"/>'),
+  // A stopwatch: the typing teacher's.
+  lessons: S('<circle cx="10" cy="11.4" r="6"/><path d="M10 11.4V8.2M8.3 2.8h3.4M10 2.8v2.6M15 6.3l1.3-1.3"/>'),
   brush: S('<path d="M3 8.6h9.4a1.4 1.4 0 0 1 1.4 1.4v.6H3z"/><path d="M13.8 9.6 17.4 8"/><path d="M4.2 10.6v4.6M6.2 10.6v4.6M8.2 10.6v4.6M10.2 10.6v4.6M12.2 10.6v4.6"/>'),
   mug: S('<path d="M3.8 8h10v5.3a3.4 3.4 0 0 1-3.4 3.4H7.2a3.4 3.4 0 0 1-3.4-3.4z"/><path d="M13.8 9.4h1.1a1.9 1.9 0 0 1 0 3.8h-1.1"/><path d="M7 2.8c-.7.9.7 1.6 0 2.7M10.6 2.8c-.7.9.7 1.6 0 2.7"/>'),
   // A run of copies: sheets fanned off the drum.
@@ -43,9 +47,9 @@ const GROUPS = [
   [['pencil', 'Pencil'], ['pen', 'Fountain pen']],
   [['fluid', 'Correction fluid'], ['ctab', 'Correction tab'], ['eraser', 'Typewriter eraser']],
   [['marker', 'Black marker'], ['tape', 'Redaction tape'], ['stamp', 'Stamps']],
-  [['loupe', 'Loupe'], ['gauge', 'Line gauge'], ['brush', 'Type brush']],
+  [['loupe', 'Loupe'], ['gauge', 'Line gauge'], ['speedo', 'Speed gauge'], ['brush', 'Type brush']],
   [['mug', 'Coffee']],
-  [['ditto', 'Ditto copies'], ['envelope', 'Put it in an envelope']],
+  [['lessons', 'Typing assignments'], ['ditto', 'Ditto copies'], ['envelope', 'Put it in an envelope']],
 ];
 const HELD = new Set(['pencil', 'pen', 'fluid', 'eraser', 'marker', 'tape', 'loupe', 'mug']);
 // On a phone the rail folds into one handle (a cup of pencils) and opens when you need it.
@@ -66,7 +70,7 @@ export class ToolRail {
       for (const [id, label] of group) {
         const b = el('button', { class: 'rail-btn', type: 'button', 'data-tool': id, 'aria-label': label, title: label + keyHint(`tool:${id}`) });
         if (id === 'stamp' || id === 'brush') { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false'); }
-        if (id === 'ditto' || id === 'envelope') b.setAttribute('aria-haspopup', 'dialog');
+        if (id === 'ditto' || id === 'envelope' || id === 'lessons') b.setAttribute('aria-haspopup', 'dialog');
         else if (id !== 'brush') b.setAttribute('aria-pressed', 'false');
         b.innerHTML = ICONS[id];
         b.addEventListener('click', () => this.choose(id));
@@ -116,6 +120,8 @@ export class ToolRail {
     app.stampTray.close(false);
     if (id === 'ctab') { this.correctionTab(); return; }
     if (id === 'gauge') { app.gauge.toggle(); app.input.focus(); return; }
+    if (id === 'speedo') { app.speedo.toggle(); app.input.focus(); return; }
+    if (id === 'lessons') { if (P.held) P.putDown(true); app.lessons.open(); return; }
     if (id === 'brush') { this.brushCard.hidden ? this.openBrush() : this.closeBrush(); return; }
     if (id === 'ditto') { if (P.held) P.putDown(true); app.post.ditto(); return; }
     if (id === 'envelope') { if (P.held) P.putDown(true); app.post.envelope(); return; }
@@ -153,6 +159,8 @@ export class ToolRail {
       if (id === 'stamp') { b.setAttribute('aria-pressed', String(held === 'stamp')); b.setAttribute('aria-expanded', String(open)); }
       if (id === 'ctab') b.setAttribute('aria-pressed', String(!!app.state?.ctab));
       if (id === 'gauge') b.setAttribute('aria-pressed', String(!!app.gauge?.on));
+      if (id === 'speedo') b.setAttribute('aria-pressed', String(!!app.speedo?.on));
+      if (id === 'lessons') b.classList.toggle('busy', !!app.lessons?.running);
       if (id === 'brush') b.setAttribute('aria-expanded', String(!this.brushCard.hidden));
     }
     // A dot on the brush once letters are filling in.

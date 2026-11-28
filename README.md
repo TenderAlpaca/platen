@@ -17,6 +17,8 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
   - a **black marker**, **redaction tape** and **rubber stamps** (TOP SECRET, APPROVED, RECEIVED with the date, your own wording…). Redacted text stays out of the text export;
   - a **loupe**, a typist's **line gauge**, and a **type brush** for when the e, a and o fill in with ink (optional, under Realism);
   - **ditto copies** in fading purple, and an **envelope**: the sheet folds in three, goes in, and comes out addressed, stamped and postmarked.
+  - a **speed gauge** that stands on the desk like a 1930s dial: the needle and the figures show your words a minute as you type, a red telltale keeps your best, and an odometer counts the words;
+  - **typing assignments** on a copy holder beside the paper: letters to copy, rough drafts with pen corrections, and telegrams off the tape. The clock starts with your first key, and the work is marked the old contest way (ten words off for every error) and stamped with a grade.
 - **Things on the desk** (optional): the mug, pencil and pen can also sit beside the paper. A fresh ribbon gives you inky fingers.
 - **Replay** of a whole document keystroke by keystroke, and **export** to PDF, PNG, plain text or a backup file.
 - **Paste to type:** Ctrl+V (⌘V on a Mac) types out pasted text at a set speed.

@@ -65,9 +65,11 @@ export const KEYMAP = [
     { id: 'tool:stamp', keys: [ALT, 'S'], label: 'Stamps', bind: [b('alt', 'KeyS')] },
     { id: 'tool:loupe', keys: [ALT, 'L'], label: 'Loupe', bind: [b('alt', 'KeyL')] },
     { id: 'tool:gauge', keys: [ALT, 'G'], label: 'Line gauge', bind: [b('alt', 'KeyG')] },
+    { id: 'tool:speedo', keys: [ALT, 'O'], label: 'Speed gauge, on the desk or off', bind: [b('alt', 'KeyO')] },
     { id: 'tool:brush', keys: [ALT, 'B'], label: 'Type brush', bind: [b('alt', 'KeyB')] },
     { id: 'tool:mug', keys: [ALT, 'C'], label: 'Coffee', bind: [b('alt', 'KeyC')] },
     { id: 'tool:ditto', keys: [ALT, 'D'], label: 'Ditto copies', bind: [b('alt', 'KeyD')] },
+    { id: 'tool:lessons', keys: [ALT, 'A'], label: 'Typing assignments', bind: [b('alt', 'KeyA')] },
     { id: 'tool:envelope', keys: [ALT, 'V'], label: 'Put it in an envelope', bind: [b('alt', 'KeyV')] },
   ]],
   ['Documents', [

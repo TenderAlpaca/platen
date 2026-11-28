@@ -34,10 +34,14 @@ import { ToolRail } from './ui/toolrail.js';
 import { LineGauge } from './ui/gauge.js';
 import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
+import { Speedo } from './ui/speedo.js';
+import { Lessons } from './features/lessons.js';
 
 const $ = (s) => document.querySelector(s);
 const NON_PRESET_KEYS = ['caret', 'jamWindowMs'];
 const computeToggles = togglesFor;
+/** What the speed gauge counts as a stroke. */
+const KEYSTROKES = new Set(['strike', 'space', 'return', 'tab']);
 
 class App {
   constructor() {
@@ -61,6 +65,8 @@ class App {
     this.toolrail = new ToolRail(this);
     this.gauge = new LineGauge(this);
     this.post = new Post(this);
+    this.speedo = new Speedo(this);
+    this.lessons = new Lessons(this);
     this.stampTray = new StampTray(this);
     // Stamps drawn before their typeface arrived get redrawn with it.
     onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
@@ -132,6 +138,7 @@ class App {
       this.prefs.stamps = { ...DEFAULT_STAMP_PREFS, ...st, custom: Array.isArray(st.custom) ? st.custom.filter((l) => Array.isArray(l) && l.every((x) => typeof x === 'string')).slice(-6) : [] };
     }
     this.keysHelp.init();
+    this.speedo.init();
     // Which document: #doc-<id>, then the last one open, then the newest, else a new one.
     const fromHash = (location.hash.match(/^#doc-([A-Za-z0-9_.~:@+-]+)$/) || [])[1];
     const ids = [fromHash, this.store.index.last, this.store.listDocs()[0]?.id].filter(Boolean);
@@ -268,6 +275,7 @@ class App {
     this.machine.reset();
     this.lcd?.clear();
     if (this.doc && this.doc.id !== 'loading' && this.doc.id !== doc.id) await this.saveNow();
+    this.lessons?.onDoc(doc.id);
     this.doc = doc;
     this.deriv = new Derivation(doc);
     this.toggles = computeToggles(doc.settings);
@@ -416,6 +424,9 @@ class App {
     }
     if (this.batch) return fx;
     this.handleFx(fx, opts);
+    // A stroke for the speed gauge (replays move the needle too), and the typing class's clock.
+    if (KEYSTROKES.has(ev.k) && !ev.d && !fx.noop) this.speedo?.key();
+    if (!opts.replay && !this.replay.open) this.lessons?.onEvent(ev);
     return fx;
   }
 
