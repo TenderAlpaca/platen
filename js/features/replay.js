@@ -64,6 +64,7 @@ export class Replay {
     const app = this.app;
     if (this.open) return;
     if (app.autotype.running) app.autotype.stop();
+    if (app.props.held) app.props.putDown(true);
     app.machine.reset();
     app.ensureCarriageView(true);
     this.open = true;
@@ -207,6 +208,8 @@ export class Replay {
       }
       case 'unjam': app.append(e, { replay: true }); app.hammer.unjam(); return;
       case 'correct': app.append(e, { replay: true }); if (!quiet) (e.mode === 'liftoff' ? app.audio.liftoff(m, 3) : app.audio.fluid()); return;
+      case 'fluid': app.append(e, { replay: true }); if (!quiet) app.audio.fluid(); return;
+      case 'ctab': app.append(e, { replay: true }); if (!quiet) app.audio.lever(); return;
       case 'sheetDiscard': {
         if (!quiet) { app.audio.crumple(); if (e.page === S.page) app.audio.feed(400); }
         app.append(e, { replay: true });

@@ -13,6 +13,67 @@ const VARIANTS = 6;
 const TEX_R = 32; // ribbon weave is baked at most this fine and stretched beyond
 const COUNTERS = { e: [0.5, -0.36], o: [0.5, -0.27], a: [0.47, -0.17], g: [0.5, -0.3] };
 const GENERIC = 'monospace';
+const POWDER = '#f9f7ef';
+const clogFields = new WeakMap(); // glyph canvas -> where its counters are
+const clogCache = new WeakMap();  // sprite canvas -> Map(level -> filled counters)
+const powderCache = new WeakMap(); // sprite canvas -> the same shape in correction powder
+
+/**
+ * The closed shapes inside a letter (the eye of the e, the bowl of the o), found by
+ * flooding the empty space in from the edges: whatever the flood can't reach is a counter.
+ * Each counter pixel gets its distance from the ink, 0 at the edge to 1 in the middle,
+ * so gunk can build up from the walls inwards.
+ */
+function counterField(g) {
+  let f = clogFields.get(g.canvas);
+  if (f !== undefined) return f;
+  const W = g.canvas.width, H = g.canvas.height;
+  const a = g.canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const open = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) open[i] = a[i * 4 + 3] < 100 ? 1 : 0;
+  const seen = new Uint8Array(W * H);
+  const q = new Int32Array(W * H);
+  let h = 0, t = 0;
+  const push = (i) => { if (open[i] && !seen[i]) { seen[i] = 1; q[t++] = i; } };
+  for (let x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+  for (let y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+  while (h < t) {
+    const i = q[h++], x = i % W;
+    if (x > 0) push(i - 1);
+    if (x < W - 1) push(i + 1);
+    if (i >= W) push(i - W);
+    if (i < W * (H - 1)) push(i + W);
+  }
+  // Counter pixels: open but unreachable. Distance from the ink, breadth first.
+  const dist = new Float32Array(W * H).fill(-1);
+  h = 0; t = 0;
+  let n = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (!open[i] || seen[i]) continue;
+    n++;
+    const x = i % W;
+    const edge = (x > 0 && !open[i - 1]) || (x < W - 1 && !open[i + 1]) || (i >= W && !open[i - W]) || (i < W * (H - 1) && !open[i + W]);
+    if (edge) { dist[i] = 1; q[t++] = i; }
+  }
+  // Specks too small to matter (a gap in the texture) aren't counters.
+  if (n < Math.max(6, (W * H) / 600)) { clogFields.set(g.canvas, null); return null; }
+  let dmax = 1;
+  while (h < t) {
+    const i = q[h++], x = i % W, d = dist[i] + 1;
+    const nb = [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i >= W ? i - W : -1, i < W * (H - 1) ? i + W : -1];
+    for (const j of nb) if (j >= 0 && open[j] && !seen[j] && dist[j] < 0) { dist[j] = d; dmax = Math.max(dmax, d); q[t++] = j; }
+  }
+  const idx = [], dn = [];
+  for (let i = 0; i < W * H; i++) if (dist[i] > 0) { idx.push(i); dn.push(dist[i] / dmax); }
+  f = { W, H, idx: Int32Array.from(idx), d: Float32Array.from(dn) };
+  clogFields.set(g.canvas, f);
+  return f;
+}
+
+function hexRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
 
 let FILTER_OK = null;
 function filterSupported() {
@@ -421,6 +482,58 @@ export class InkEngine {
     else if (opts.carbon) this.carbonSmudge(ctx, mk);
     else if (mk.k === 'f') this.stampFluid(ctx, mk, scale);
     else if (mk.k === 'l') this.stampLift(ctx, mk, pg, scale, opts);
+    else if (mk.k === 'er') this.stampErase(ctx, mk, pg, scale, opts);
+  }
+
+  /** The letter's counters filled to `level` (0..1), in the sprite's ink. Cached per sprite and level step. */
+  clogSprite(sp, g, level, color) {
+    const field = counterField(g);
+    if (!field) return null;
+    const q = Math.round(level * 10) / 10;
+    if (q <= 0) return null;
+    let m = clogCache.get(sp.canvas);
+    if (!m) { m = new Map(); clogCache.set(sp.canvas, m); }
+    let c = m.get(q);
+    if (c) return c;
+    const { W, H, idx, d } = field;
+    const img = new ImageData(W, H);
+    const [r, gg, b] = hexRgb(INK_COLORS[color] || INK_COLORS.black);
+    const soft = 0.18;
+    for (let k = 0; k < idx.length; k++) {
+      // Gunk grows in from the walls: a soft front at depth `q`.
+      const a = clamp((q * 1.1 - d[k]) / soft + 0.5, 0, 1);
+      if (a <= 0) continue;
+      const o = idx[k] * 4;
+      img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = b; img.data[o + 3] = Math.round(a * 250);
+    }
+    const raw = makeCanvas(W, H);
+    raw.getContext('2d').putImageData(img, 0, 0);
+    c = makeCanvas(W, H);
+    blurInto(c.getContext('2d'), raw, 0.22 * sp.R);
+    m.set(q, c);
+    return c;
+  }
+
+  /** The letter's shape in white correction powder: the clean slug shape, a touch fatter, chalky. */
+  powderSprite(sp, g) {
+    let c = powderCache.get(sp.canvas);
+    if (c) return c;
+    c = makeCanvas(sp.canvas.width, sp.canvas.height);
+    const x = c.getContext('2d');
+    blurInto(x, g.canvas, 0.2 * sp.R);
+    x.drawImage(g.canvas, 0, 0);
+    x.globalCompositeOperation = 'source-in';
+    x.fillStyle = POWDER;
+    x.fillRect(0, 0, c.width, c.height);
+    // A little grain where the powder didn't take.
+    const grain = this.ribbonTexture(2, 0.12, Math.min(sp.R, TEX_R));
+    x.globalCompositeOperation = 'destination-in';
+    const pat = x.createPattern(grain, 'repeat');
+    if (sp.R > TEX_R) pat.setTransform(new DOMMatrix([sp.R / TEX_R, 0, 0, sp.R / TEX_R, 0, 0]));
+    x.fillStyle = pat;
+    x.fillRect(0, 0, c.width, c.height);
+    powderCache.set(sp.canvas, c);
+    return c;
   }
 
   stampStrike(ctx, mk, pg, scale, opts = {}) {
@@ -434,9 +547,35 @@ export class InkEngine {
     ctx.save();
     ctx.translate(mk.x + P.dx, mk.y + P.dy);
     if (P.rot) ctx.rotate(P.rot);
+    if (mk.ct && !opts.carbon) {
+      // A correction tab: the letter strikes white powder over what's there, spreading a little.
+      // (On the carbon copy behind it, the same letter just prints again.)
+      const pw = this.powderSprite(sp, this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0));
+      const sx = -sp.ox / R, sy = -sp.oy / R, d = 0.18;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.5;
+      for (const [ox, oy] of [[d, 0], [-d, 0], [0, d], [0, -d]]) ctx.drawImage(pw, sx + ox, sy + oy, w, h);
+      ctx.globalAlpha = 0.94;
+      ctx.drawImage(pw, sx, sy, w, h);
+      ctx.restore();
+      return;
+    }
     ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha = P.density * (opts.carbon ? 0.82 : 1);
     ctx.drawImage(sp.canvas, -sp.ox / R, -sp.oy / R, w, h);
+    if (mk.cl > 0) {
+      // Clogged type: the counters print as ink.
+      const g = this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0);
+      const cs = this.clogSprite(sp, g, mk.cl, color);
+      if (cs) { ctx.globalAlpha = Math.min(1, P.density * (opts.carbon ? 0.95 : 1.3)); ctx.drawImage(cs, -sp.ox / R, -sp.oy / R, w, h); }
+    }
+    if (mk.wet && mk.smear > 0 && !opts.carbon && filterSupported()) {
+      // Brushed fluid is thick: a letter typed into it while wet bleeds into a grey cloud.
+      ctx.filter = `blur(${(0.55 * mk.smear * scale).toFixed(2)}px)`;
+      ctx.globalAlpha = P.density * 0.55 * mk.smear;
+      ctx.drawImage(sp.canvas, -sp.ox / R + P.smearDir * 0.5, -sp.oy / R + 0.2, w * 1.04, h);
+      ctx.filter = 'none';
+    }
     if (mk.smear > 0 && !opts.carbon) {
       // Typing on wet correction fluid drags pigment sideways.
       ctx.globalAlpha = P.density * 0.4 * mk.smear;
@@ -564,10 +703,75 @@ export class InkEngine {
     ctx.restore();
   }
 
+  /**
+   * An eraser rubbed through the slot of an erasing shield: the paper shows again with a faint
+   * ghost of what was there, the surface roughed up and a little grey from the rubber.
+   */
+  stampErase(ctx, mk, pg, scale, opts = {}) {
+    const rng = mulberry32(mk.seed);
+    const x0 = mk.x0 - 0.5, x1 = mk.x1 + 0.5, top = mk.y - 10.6, bot = mk.y + 3.4;
+    const T = ctx.getTransform();
+    const bb = { x: x0 - 1, y: top - 1, w: x1 - x0 + 2, h: bot - top + 2 };
+    const dx0 = Math.floor(T.a * bb.x + T.e), dy0 = Math.floor(T.d * bb.y + T.f);
+    const dx1 = Math.ceil(T.a * (bb.x + bb.w) + T.e), dy1 = Math.ceil(T.d * (bb.y + bb.h) + T.f);
+    const W = dx1 - dx0, H = dy1 - dy0;
+    if (W > 0 && H > 0 && W < 8192 && H < 8192) {
+      const tmp = makeCanvas(W, H);
+      const tc = tmp.getContext('2d');
+      tc.setTransform(T.a, 0, 0, T.d, T.e - dx0, T.f - dy0);
+      paintPaper(tc, pg, bb, scale, opts.paperType || pg.paper);
+      // The shield's slot gives straight edges, softened where the rubber feathered past them.
+      const mask = makeCanvas(W, H);
+      const mc = mask.getContext('2d');
+      mc.setTransform(T.a, 0, 0, T.d, T.e - dx0, T.f - dy0);
+      if (filterSupported()) mc.filter = `blur(${(0.35 * scale).toFixed(2)}px)`;
+      mc.fillStyle = '#000';
+      mc.beginPath();
+      mc.roundRect(x0, top, x1 - x0, bot - top, 1.6);
+      mc.fill();
+      mc.filter = 'none';
+      tc.setTransform(1, 0, 0, 1, 0, 0);
+      tc.globalCompositeOperation = 'destination-in';
+      tc.drawImage(mask, 0, 0);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.88;
+      ctx.drawImage(tmp, dx0, dy0);
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x0, top, x1 - x0, bot - top);
+    ctx.clip();
+    // Grey from the rubber, in strokes along the way it was rubbed.
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      const yy = top + 1 + rng() * (bot - top - 2);
+      ctx.strokeStyle = `rgba(128,118,104,${0.04 + rng() * 0.05})`;
+      ctx.lineWidth = 0.8 + rng() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 1, yy);
+      ctx.lineTo(x1 + 1, yy + (rng() - 0.5) * 1.2);
+      ctx.stroke();
+    }
+    // Raised fibres: the surface is roughed up.
+    const n = Math.round(18 + (x1 - x0) * 3.2);
+    for (let i = 0; i < n; i++) {
+      const light = rng() < 0.62;
+      ctx.globalCompositeOperation = light ? 'source-over' : 'multiply';
+      ctx.fillStyle = light ? `rgba(255,255,255,${0.18 + rng() * 0.2})` : `rgba(140,128,108,${0.08 + rng() * 0.08})`;
+      const px = x0 + rng() * (x1 - x0), py = top + rng() * (bot - top);
+      ctx.fillRect(px, py, 0.3 + rng() * 0.9, 0.12 + rng() * 0.22);
+    }
+    ctx.restore();
+  }
+
   /** Carbon copies don't get correction fluid or lift-off; they get finger smudges instead. */
   carbonSmudge(ctx, mk) {
     const rng = mulberry32(mk.seed ^ 0xc0ffee);
-    const x = mk.k === 'f' ? (mk.x0 + mk.x1) / 2 : mk.x + 3;
+    const x = mk.k === 'f' || mk.k === 'er' ? (mk.x0 + mk.x1) / 2 : mk.x + 3;
     const y = mk.y - 4 + (rng() - 0.5) * 8;
     const r = 4 + rng() * 7;
     ctx.save();

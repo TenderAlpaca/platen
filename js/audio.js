@@ -871,11 +871,11 @@ export class AudioEngine {
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf; src.loop = true;
-    src.playbackRate.value = tool === 'pen' ? 0.8 : tool === 'marker' ? 0.6 : 1;
+    src.playbackRate.value = tool === 'pen' ? 0.8 : tool === 'marker' ? 0.6 : tool === 'eraser' ? 0.45 : tool === 'brush' ? 1.3 : 1;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = tool === 'pen' ? 2400 : tool === 'marker' ? 1700 : 4200;
-    bp.Q.value = tool === 'pen' ? 1.2 : tool === 'marker' ? 2.2 : 0.8;
+    bp.frequency.value = tool === 'pen' ? 2400 : tool === 'marker' ? 1700 : tool === 'eraser' ? 1100 : tool === 'brush' ? 5200 : 4200;
+    bp.Q.value = tool === 'pen' ? 1.2 : tool === 'marker' ? 2.2 : tool === 'eraser' ? 0.6 : tool === 'brush' ? 0.7 : 0.8;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass'; hp.frequency.value = 900;
     const g = ctx.createGain();
@@ -883,7 +883,7 @@ export class AudioEngine {
     src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(this.buses.keys);
     src.start();
     this.voices++;
-    const peak = tool === 'pen' ? 0.05 : tool === 'marker' ? 0.12 : 0.09;
+    const peak = tool === 'pen' ? 0.05 : tool === 'marker' ? 0.12 : tool === 'eraser' ? 0.16 : tool === 'brush' ? 0.11 : 0.09;
     let done = false;
     return {
       move: (speed) => {

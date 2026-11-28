@@ -538,6 +538,7 @@ export class Menu {
         this.seg('Ribbon fades with use', [['full', 'Like real'], ['gentle', 'Slowly'], ['off', 'Never']], () => T().wear, (v) => app.setToggle('wear', v)),
         this.slider('Uneven ink', 0, 100, 5, () => Math.round(T().imperfection * 100), (v, commit) => { if (commit) app.setToggle('imperfection', v / 100); }, (v) => `${v} %`),
         this.switchCtl('Letters appear instantly', () => T().instantInk, (v) => app.setToggle('instantInk', v), 'Skip the moment the typebar takes to reach the paper'),
+        this.switchCtl('Letters clog with ink', () => !!T().clog, (v) => app.setToggle('clog', v), 'After a few hundred strikes the e, a and o start filling in; the type brush on the right cleans them'),
         position,
         this.switchCtl('Hide the line under the roller', () => T().blind !== false, (v) => app.setToggle('blind', v), 'Sholes & Glidden only')));
   }

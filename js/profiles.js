@@ -659,9 +659,9 @@ export const PAPERS = {
 // ── Realism presets ─────────────────────────────────────────────────────
 
 export const PRESETS = {
-  authentic: { strict: true, jams: true, undo: false, wear: 'full', marginLock: 'hard', imperfection: 1, marker: false, instantInk: false, blind: true },
-  comfortable: { strict: false, jams: false, undo: true, wear: 'gentle', marginLock: 'hard', imperfection: 0.8, marker: true, instantInk: false, blind: true },
-  modern: { strict: false, jams: false, undo: true, wear: 'off', marginLock: 'soft', imperfection: 0.5, marker: true, instantInk: true, blind: false },
+  authentic: { strict: true, jams: true, undo: false, wear: 'full', marginLock: 'hard', imperfection: 1, marker: false, instantInk: false, blind: true, clog: true },
+  comfortable: { strict: false, jams: false, undo: true, wear: 'gentle', marginLock: 'hard', imperfection: 0.8, marker: true, instantInk: false, blind: true, clog: true },
+  modern: { strict: false, jams: false, undo: true, wear: 'off', marginLock: 'soft', imperfection: 0.5, marker: true, instantInk: true, blind: false, clog: false },
 };
 export const PRESET_NAMES = { authentic: 'Authentic', comfortable: 'Comfortable', modern: 'Modern' };
 

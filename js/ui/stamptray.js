@@ -1,9 +1,9 @@
-// The stamp tray: opens from the stamp button in the top bar. Pick a stamp
-// (or make your own) and an ink, or a black marker or redaction tape, then
-// use it on the paper. Choosing something closes the tray and puts it in your hand.
+// The stamp tray: opens beside the stamp button on the tool rail. Pick a stamp
+// (or make your own) and an ink, then use it on the paper. Choosing one closes
+// the tray and puts the stamp in your hand.
 
 import { el } from '../util.js';
-import { STAMPS, STAMP_INKS, REDACTION_CODES } from '../profiles.js';
+import { STAMPS, STAMP_INKS } from '../profiles.js';
 import { stampPreview } from '../render/marks.js';
 import { stampDate } from '../features/props.js';
 
@@ -13,11 +13,10 @@ export const DEFAULT_STAMP_PREFS = Object.freeze({ ink: 'auto', code: 'none', cu
 export class StampTray {
   constructor(app) {
     this.app = app;
-    this.btn = document.querySelector('#tb-stamps');
+    this.btn = document.querySelector('#rail [data-tool=stamp]');
     this.el = document.querySelector('#tray');
     this.open = false;
     this.cells = [];
-    this.btn.addEventListener('click', () => this.toggle());
     this.build();
     // A press anywhere else closes it.
     document.addEventListener('pointerdown', (e) => {
@@ -37,9 +36,9 @@ export class StampTray {
   show() {
     this.open = true;
     this.el.hidden = false;
-    this.btn.setAttribute('aria-expanded', 'true');
-    this.place();
     this.refresh();
+    this.place();
+    this.app.toolrail?.sync();
     requestAnimationFrame(() => this.el.querySelector('.tray-stamp')?.focus({ preventScroll: true }));
   }
 
@@ -47,16 +46,19 @@ export class StampTray {
     if (!this.open) return;
     this.open = false;
     this.el.hidden = true;
-    this.btn.setAttribute('aria-expanded', 'false');
+    this.app.toolrail?.sync();
     if (refocus) this.app.input.focus();
   }
 
-  /** Just under the button, kept on screen. */
+  /** Beside the rail, level with its button, kept on screen and clear of the top bar. */
   place() {
-    const r = this.btn.getBoundingClientRect();
-    if (innerWidth < 520) { this.el.style.left = '8px'; this.el.style.right = '8px'; this.el.style.width = 'auto'; }
-    else { this.el.style.left = 'auto'; this.el.style.right = `${Math.max(8, innerWidth - r.right)}px`; this.el.style.width = ''; }
-    this.el.style.top = `${r.bottom + 8}px`;
+    const r = this.btn.getBoundingClientRect(), rail = this.btn.parentElement.getBoundingClientRect();
+    const right = innerWidth - rail.left + 8;
+    this.el.style.right = `${right}px`;
+    if (innerWidth - right < 380) { this.el.style.left = '8px'; this.el.style.width = 'auto'; }
+    else { this.el.style.left = 'auto'; this.el.style.width = ''; }
+    const h = this.el.offsetHeight, top0 = 62;
+    this.el.style.top = `${Math.max(top0, Math.min(r.top + r.height / 2 - h / 2, innerHeight - h - 12))}px`;
   }
 
   inkFor(def) { return this.prefs.ink === 'auto' ? def : this.prefs.ink; }
@@ -74,21 +76,10 @@ export class StampTray {
     });
     const inks = el('div', { class: 'tray-inks', role: 'radiogroup', 'aria-label': 'Ink' }, el('span', { class: 'tray-label', text: 'Ink' }), ...this.inkInputs.flat());
     const own = el('button', { class: 'btn small tray-own', type: 'button', onclick: () => this.makeOwn() }, 'Make your own stamp…');
-    const tool = (id, label, desc) => el('button', { class: 'tray-tool', type: 'button', 'data-tool': id, onclick: () => this.take(id) },
-      el('span', { class: `tool-swatch ${id}`, 'aria-hidden': 'true' }), el('span', { class: 'tool-text' }, el('span', { class: 'tool-label', text: label }), el('span', { class: 'tool-desc', text: desc })));
-    this.codeSel = el('select', { 'aria-label': 'Reason code in the margin' },
-      el('option', { value: 'none', text: 'None' }), ...REDACTION_CODES.map((c) => el('option', { value: c, text: c })));
-    this.codeSel.addEventListener('change', () => { this.prefs.code = this.codeSel.value; this.app.savePrefs(); });
     this.el.append(
       el('div', { class: 'tray-head' }, el('h2', { text: 'Stamps' }), close),
       this.grid, inks, own,
-      el('h2', { class: 'tray-sub', text: 'Black it out' }),
-      el('div', { class: 'tray-tools' },
-        tool('marker', 'Black marker', 'Felt-tip, a little streaky'),
-        tool('tape', 'Redaction tape', 'Solid black')),
-      el('label', { class: 'tray-code' }, el('span', { text: 'Code in the margin' }), this.codeSel,
-        el('small', { text: 'Like the exemption codes beside blacked-out passages in released government files.' })),
-      el('p', { class: 'tray-help', text: 'Pick one, then use it on the paper. Drag across text to black it out, or click a word. Undo takes back the last one.' }));
+      el('p', { class: 'tray-help', text: 'Pick one, then press it on the paper as often as you like. Undo takes back the last one.' }));
   }
 
   /** Every stamp, drawn as it would print, in the ink it will use. */
@@ -133,7 +124,6 @@ export class StampTray {
   refresh() {
     if (!this.open) return;
     for (const [input] of this.inkInputs) input.checked = input.value === this.prefs.ink;
-    this.codeSel.value = this.prefs.code;
     this.renderGrid();
   }
 }

@@ -3,7 +3,7 @@
 // and the off-screen ARIA text mirror.
 
 import { el, debounce } from '../util.js';
-import { pitchOf, baselineY, rightCol, bottomLimit, docText, pageText, MM, FLUID_DRY_MS } from '../model.js';
+import { pitchOf, baselineY, rightCol, bottomLimit, docText, pageText, MM, FLUID_DRY_MS, BRUSH_DRY_MS } from '../model.js';
 import { fontSizeFor, machineById } from '../profiles.js';
 
 export class Hud {
@@ -124,9 +124,10 @@ export class Hud {
     s.style.top = `${(mk.y - 11) * k}px`;
     s.style.width = `${(mk.x1 - mk.x0 + 1.6) * k}px`;
     s.style.height = `${14.5 * k}px`;
-    s.style.animationDuration = `${FLUID_DRY_MS}ms`;
+    const ms = mk.brush ? BRUSH_DRY_MS : FLUID_DRY_MS;
+    s.style.animationDuration = `${ms}ms`;
     this.sheens.append(s);
-    setTimeout(() => s.remove(), FLUID_DRY_MS + 50);
+    setTimeout(() => s.remove(), ms + 50);
   }
 
   clearSheens() { this.sheens.replaceChildren(); }

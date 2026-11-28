@@ -171,6 +171,34 @@ export class Exporter {
     await this.save(`${this.title()}.pdf`, pdf.output('arraybuffer'));
   }
 
+  /**
+   * A PDF of ready-made pages: each item resolves to { canvas, w, h } (page size in points).
+   * Used by the ditto copies and the envelope.
+   */
+  async savePdfPages(filename, items, title) {
+    let jsPDF;
+    try { jsPDF = await loadJsPdf(); } catch { this.status('Couldn’t load the PDF library — try PNG instead'); return false; }
+    let pdf = null;
+    for (let i = 0; i < items.length; i++) {
+      this.status(`Rendering page ${i + 1} of ${items.length}…`, true, 1500);
+      const { canvas, w, h } = await items[i]();
+      const url = canvas.toDataURL('image/jpeg', 0.88);
+      const fmt = [w, h];
+      const orient = w > h ? 'landscape' : 'portrait';
+      if (!pdf) pdf = new jsPDF({ unit: 'pt', format: fmt, orientation: orient, compress: true });
+      else pdf.addPage(fmt, orient);
+      pdf.addImage(url, 'JPEG', 0, 0, w, h, undefined, 'FAST');
+    }
+    this.status('Assembling PDF…', false);
+    pdf.setProperties({ title: title || this.app.doc.title, creator: 'Platen' });
+    return this.save(filename, pdf.output('arraybuffer'));
+  }
+
+  async savePng(filename, canvas) {
+    this.status('Encoding PNG…', false);
+    return this.save(filename, await canvasBlob(canvas, 'image/png'));
+  }
+
   text() { return docText(this.liveState()); }
 
   async txt() { await this.save(`${this.title()}.txt`, this.text() + '\n'); }

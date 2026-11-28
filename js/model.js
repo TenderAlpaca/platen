@@ -12,6 +12,12 @@ export const MM = 72 / 25.4;
 export const CHUNK_SIZE = 2000;
 export const CHECKPOINT_EVERY = 500;
 export const FLUID_DRY_MS = 1500;
+/** Fluid brushed on by hand goes on thicker and takes longer to dry. */
+export const BRUSH_DRY_MS = 6000;
+/** Clogging: a letter's counters start filling after this many strikes, and are as full as they get by CLOG_FULL. */
+export const CLOG_START = 100, CLOG_FULL = 900, CLOG_MAX = 0.9;
+/** How clogged a letter is after n strikes since the type was last brushed (0..CLOG_MAX). */
+export function clogLevel(n) { return n <= CLOG_START ? 0 : Math.min(CLOG_MAX, Math.round(((n - CLOG_START) / (CLOG_FULL - CLOG_START)) * 100) / 100); }
 /** Baseline sits this far below the top of its line box. */
 export const ASCENT_PT = 9;
 /** How far past the bottom margin a line feed may go before the hard stop. */
@@ -32,7 +38,7 @@ export const DEFAULT_SETTINGS = {
 // ── Encoding: compact tuples for storage ───────────────────────────────
 const KINDS = ['strike', 'space', 'back', 'return', 'tab', 'marginRelease', 'platen', 'moveTo', 'correct',
   'jam', 'unjam', 'machine', 'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'undo', 'config',
-  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact'];
+  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact', 'fluid', 'erase', 'ctab', 'clean'];
 /** Marks left by things on the desk: coffee rings and drops, a splash, inky thumbprints, a fountain-pen blot. */
 export const STAINS = ['ring', 'drop', 'splash', 'thumb', 'blot'];
 export const DRAW_TOOLS = ['pencil', 'pen'];
@@ -70,6 +76,8 @@ export function encodeEvent(e) {
     }
     case 'stamp': return [e.t, c, e.st, e.lines.join('\n'), e.c, r10(e.x), r10(e.y), Math.round((e.a || 0) * 1000), Math.round((e.sz ?? 1) * 100), e.seed >>> 0];
     case 'redact': return [e.t, c, e.st, e.r.map(r10), e.seed >>> 0];
+    case 'fluid': case 'erase': return [e.t, c, e.r.map(r10), e.seed >>> 0];
+    case 'ctab': return [e.t, c, e.on ? 1 : 0];
     default: return [e.t, c];
   }
 }
@@ -105,6 +113,8 @@ export function decodeEvent(a) {
     }
     case 'stamp': return { t, k, st: a[2], lines: String(a[3] ?? '').split('\n'), c: a[4], x: a[5] / 10, y: a[6] / 10, a: a[7] / 1000, sz: a[8] / 100, seed: a[9] >>> 0 };
     case 'redact': return { t, k, st: a[2], r: (Array.isArray(a[3]) ? a[3] : []).map((v) => v / 10), seed: a[4] >>> 0 };
+    case 'fluid': case 'erase': return { t, k, r: (Array.isArray(a[2]) ? a[2] : []).map((v) => v / 10), seed: a[3] >>> 0 };
+    case 'ctab': return { t, k, on: !!a[2] };
     default: return { t, k };
   }
 }
@@ -118,7 +128,8 @@ export function migrateDoc(doc) {
 }
 
 const UNDOABLE = new Set(['strike', 'space', 'back', 'return', 'tab', 'platen', 'moveTo', 'correct', 'machine',
-  'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact']);
+  'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact',
+  'fluid', 'erase', 'clean']);
 /** Marks that aren't type: they sit on the paper but never on a line of text. */
 const isPropMark = (mk) => mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd';
 export const REDACT_STYLES = ['marker', 'tape'];
@@ -153,6 +164,7 @@ export function configFromSettings(s, toggles) {
   return {
     margins: { ...s.margins }, lineSpacing: s.lineSpacing, tabs: [...s.tabs],
     imp: toggles ? toggles.imperfection : undefined, wear: toggles ? toggles.wear : undefined,
+    clog: toggles ? !!toggles.clog : undefined,
   };
 }
 
@@ -164,7 +176,7 @@ function initState() {
     m: DEFAULT_MACHINE, pitch: {}, ribbon: 'black', ink: {}, spool: {},
     cfg: { margins: { ...DEFAULT_SETTINGS.margins }, lineSpacing: 1, tabs: [...DEFAULT_SETTINGS.tabs], imp: 0.8, wear: 'gentle' },
     bellRung: false, mr: false, jammed: false, lastT: 0, discarded: {}, face: 0, lst: 0,
-    lash: null, far: 0,
+    lash: null, far: 0, ctab: false, clog: {},
     stats: { strikes: 0, corrections: 0, jams: 0, undos: 0 },
   };
 }
@@ -175,6 +187,7 @@ function cloneScalar(S) {
     cfg: { ...S.cfg, margins: { ...S.cfg.margins }, tabs: [...S.cfg.tabs] },
     bellRung: S.bellRung, mr: S.mr, jammed: S.jammed, lastT: S.lastT, stats: { ...S.stats }, discarded: { ...S.discarded },
     face: S.face, lst: S.lst, lash: S.lash ? { ...S.lash } : null, far: S.far,
+    ctab: S.ctab, clog: Object.fromEntries(Object.entries(S.clog || {}).map(([m, c]) => [m, { ...c }])),
   };
 }
 
@@ -308,12 +321,17 @@ function lineCells(pg, y) {
   const cells = new Map();
   const key = (x) => Math.round(x * 10);
   for (const mk of lineMarks(pg, y)) {
-    if (mk.k === 's') {
+    if (mk.k === 's' && mk.ct) {
+      // Correction-tab powder over a letter hides it.
+      cells.delete(key(mk.x));
+    } else if (mk.k === 's') {
       const kx = key(mk.x);
       if (!cells.has(kx)) cells.set(kx, []);
       cells.get(kx).push({ ch: mk.ch, i: mk.i, x: mk.x, cpi: mk.cpi, w: mk.w });
-    } else if (mk.k === 'f') {
-      for (const [kx] of [...cells]) if (kx >= key(mk.x0) - 1 && kx <= key(mk.x1) + 1) cells.delete(kx);
+    } else if (mk.k === 'f' || mk.k === 'er') {
+      // Brushed fluid and erasures end where the next letter starts; keyboard fluid keeps its old reach.
+      const end = mk.brush || mk.k === 'er' ? key(mk.x1) - 1 : key(mk.x1) + 1;
+      for (const [kx] of [...cells]) if (kx >= key(mk.x0) - 1 && (mk.brush || mk.k === 'er' ? kx < end : kx <= end)) cells.delete(kx);
     } else if (mk.k === 'l' && mk.target >= 0) {
       const kx = key(mk.x);
       const st = cells.get(kx);
@@ -363,6 +381,7 @@ export function step(S, ev, docSeed) {
       if (c.tabs) S.cfg.tabs = [...c.tabs];
       if (c.imp != null) S.cfg.imp = c.imp;
       if (c.wear) S.cfg.wear = c.wear;
+      if (c.clog != null) S.cfg.clog = !!c.clog;
       if (c.pitch) {
         for (const [m, cpi] of Object.entries(c.pitch)) {
           S.pitch[m] = cpi;
@@ -415,17 +434,29 @@ export function step(S, ev, docSeed) {
       // Retyping over earlier strikes: the carriage sits a hair off where it was.
       if (S.lash) { mark.ox = (mark.ox || 0) + S.lash.x; mark.oy = (mark.oy || 0) + S.lash.y; }
       if (!ev.d) S.lst = ev.t;
+      // A correction tab held in front of the ribbon: the letter strikes white powder instead of ink.
+      if (S.ctab) { mark.ct = 1; S.stats.corrections++; }
       // Wet correction fluid under the strike smears the ink.
       for (let i = pg.marks.length - 1; i >= 0; i--) {
         const f = pg.marks[i];
-        if (f.t != null && f.t < ev.t - FLUID_DRY_MS) break;
-        if (f.k === 'f' && Math.abs(f.y - y) < 0.01 && S.x >= f.x0 - 0.01 && S.x <= f.x1 + 0.01) {
-          mark.smear = Math.max(mark.smear, 1 - (ev.t - f.t) / FLUID_DRY_MS);
+        if (f.t != null && f.t < ev.t - BRUSH_DRY_MS) break;
+        const tol = f.brush ? 0.06 : 0.01;
+        if (f.k === 'f' && Math.abs(f.y - y) < 0.01 && S.x >= f.x0 - tol && S.x <= f.x1 + (f.brush ? -0.5 : 0.01)) {
+          const dry = f.brush ? BRUSH_DRY_MS : FLUID_DRY_MS;
+          if (ev.t - f.t < dry) { mark.smear = Math.max(mark.smear, 1 - (ev.t - f.t) / dry); if (f.brush) mark.wet = 1; }
         }
+      }
+      // Ink and paper dust pack into the type: letters with closed shapes (e, a, o…) slowly fill in.
+      if (S.cfg.clog && !mark.ct && ev.ch.trim()) {
+        const c = S.clog[m] || (S.clog[m] = {});
+        const n = (c[ev.ch] || 0) + 1;
+        c[ev.ch] = n;
+        const lv = clogLevel(n);
+        if (lv > 0) mark.cl = lv;
       }
       pg.marks.push(mark);
       const wear = { full: 1, gentle: 0.5, off: 0 }[S.cfg.wear] ?? 0.5;
-      S.ink[m] = Math.max(prof.ink.ribbonFloor, S.ink[m] - prof.ink.ribbonWearRate * wear);
+      if (!mark.ct) S.ink[m] = Math.max(prof.ink.ribbonFloor, S.ink[m] - prof.ink.ribbonWearRate * wear);
       S.stats.strikes++;
       fx.mark = mark; fx.page = S.page;
       if (!ev.d) advance(S, pw || 72 / cpi, fx);
@@ -470,6 +501,30 @@ export function step(S, ev, docSeed) {
       fx.mark = mark; fx.page = S.page;
       break;
     }
+    case 'fluid': case 'erase': {
+      // Fluid brushed on, or an eraser rubbed through the shield: [x0, x1, baseline] per line.
+      const pg = S.pages[S.page];
+      const r = Array.isArray(ev.r) ? ev.r.map((v) => Math.round(v * 10) / 10) : null;
+      if (!pg || !r || !r.length || r.length % 3 || r.length > 300 || !r.every(Number.isFinite)) { fx.noop = true; break; }
+      const marks = [];
+      for (let i = 0; i < r.length; i += 3) {
+        const x0 = Math.min(r[i], r[i + 1]), x1 = Math.max(r[i], r[i + 1]);
+        if (x1 - x0 < 0.5 || x1 - x0 > pg.w) continue;
+        // Stored to a tenth of a point: put it back exactly on its half-line, where the type is.
+        r[i + 2] = pg.y0 + Math.round((r[i + 2] - pg.y0) / HALF_PT) * HALF_PT;
+        const mark = ev.k === 'fluid'
+          ? { k: 'f', i: pg.marks.length, x0, x1, y: r[i + 2], seed: hash32(ev.seed, i), t: ev.t, m: S.m, cpi: cpiOf(S), brush: 1 }
+          : { k: 'er', i: pg.marks.length, x0, x1, y: r[i + 2], seed: hash32(ev.seed, i), t: ev.t };
+        pg.marks.push(mark);
+        marks.push(mark);
+      }
+      if (!marks.length) { fx.noop = true; break; }
+      S.stats.corrections++;
+      fx.mark = marks[0]; fx.marks = marks; fx.page = S.page;
+      break;
+    }
+    case 'ctab': S.ctab = !!ev.on; fx.ctab = S.ctab; break;
+    case 'clean': S.clog[S.m] = {}; fx.clean = true; break;
     case 'draw': {
       const pg = S.pages[S.page];
       const p = ev.pts;
@@ -764,12 +819,15 @@ export function pageText(pg, leftMarginPt = 0) {
     const ly = keyY(mk.y);
     if (!lines.has(ly)) lines.set(ly, new Map());
     const cells = lines.get(ly);
-    if (mk.k === 's') {
+    if (mk.k === 's' && mk.ct) {
+      cells.delete(keyX(mk.x));
+    } else if (mk.k === 's') {
       const kx = keyX(mk.x);
       if (!cells.has(kx)) cells.set(kx, []);
       cells.get(kx).push(mk);
-    } else if (mk.k === 'f') {
-      for (const kx of [...cells.keys()]) if (kx >= keyX(mk.x0) - 1 && kx <= keyX(mk.x1) + 1) cells.delete(kx);
+    } else if (mk.k === 'f' || mk.k === 'er') {
+      const exact = mk.brush || mk.k === 'er';
+      for (const kx of [...cells.keys()]) if (kx >= keyX(mk.x0) - 1 && (exact ? kx < keyX(mk.x1) - 1 : kx <= keyX(mk.x1) + 1)) cells.delete(kx);
     } else if (mk.k === 'l' && mk.target >= 0) {
       const st = cells.get(keyX(mk.x));
       if (st) { const j = st.findIndex((s) => s.i === mk.target); if (j >= 0) st.splice(j, 1); }
@@ -871,7 +929,7 @@ export function markBBox(mk) {
       : mk.s === 'blot' ? mk.r * 2.6 + 6 : mk.r * 3 + 6;
     return { x: mk.x - e, y: mk.y - e, w: e * 2, h: e * 2 };
   }
-  if (mk.k === 'f') return { x: mk.x0 - 2.5, y: mk.y - 12.5, w: mk.x1 - mk.x0 + 5, h: 18 };
+  if (mk.k === 'f' || mk.k === 'er') return { x: mk.x0 - 2.5, y: mk.y - 12.5, w: mk.x1 - mk.x0 + 5, h: 18 };
   const pitch = markW(mk);
   const fs = fontSizeFor(mk.m || DEFAULT_MACHINE, mk.cpi || 10);
   const pad = 3 + (mk.smear ? 3 : 0) + Math.abs(mk.ox || 0) + Math.abs(mk.oy || 0) + (mk.hs ? 2 : 0);

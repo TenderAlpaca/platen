@@ -30,6 +30,9 @@ import { Props } from './features/props.js';
 import { ZoomBar } from './ui/zoombar.js';
 import { onStampFont } from './render/marks.js';
 import { StampTray, DEFAULT_STAMP_PREFS } from './ui/stamptray.js';
+import { ToolRail } from './ui/toolrail.js';
+import { LineGauge } from './ui/gauge.js';
+import { Post } from './features/post.js';
 
 const $ = (s) => document.querySelector(s);
 const NON_PRESET_KEYS = ['caret', 'jamWindowMs'];
@@ -54,6 +57,9 @@ class App {
     this.lighting = new Lighting(this);
     this.props = new Props(this);
     this.zoombar = new ZoomBar(this);
+    this.toolrail = new ToolRail(this);
+    this.gauge = new LineGauge(this);
+    this.post = new Post(this);
     this.stampTray = new StampTray(this);
     // Stamps drawn before their typeface arrived get redrawn with it.
     onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
@@ -264,6 +270,8 @@ class App {
     this.doc = doc;
     this.deriv = new Derivation(doc);
     this.toggles = computeToggles(doc.settings);
+    // Documents from before type could clog start clogging from their next letter, not retroactively.
+    this.clogPending = this.state.cfg.clog == null && !!this.toggles.clog;
     this.hud.clearSheens();
     this.hammer.bars = []; this.hammer.jammed = null;
     this.camera.look = { x: 0, y: 0 };
@@ -395,6 +403,10 @@ class App {
 
   /** Append an event to the open document, then update every view of it. */
   append(ev, opts = {}) {
+    if (this.clogPending && ev.k === 'strike' && !opts.replay && !this.replay.open) {
+      this.clogPending = false;
+      this.deriv.append({ t: ev.t, k: 'config', c: { clog: true } });
+    }
     const fx = this.deriv.append(ev);
     if (!this.replay.open) {
       this.doc.updated = Date.now();
@@ -421,6 +433,7 @@ class App {
       this.pagestack.update();
       this.moveCamera({ moveMs: 120 });
       this.hud.layout(); this.hud.updateA11y();
+      this.afterFx();
       return;
     }
     if (fx.restore != null || (fx.discard != null && fx.newSheet == null && fx.reinsert == null)) {
@@ -437,7 +450,7 @@ class App {
     }
     if (fx.mark && fx.page === this.viewPage && !this.viewCarbon) {
       this.surface.stamp();
-      if (fx.mark.k === 'f') this.hud.sheen(fx.mark);
+      for (const m of fx.marks || [fx.mark]) if (m.k === 'f') this.hud.sheen(m);
     }
     if (fx.machine) this.onMachineChanged();
     if (fx.mark && fx.page !== this.viewPage) this.pagestack.update();
@@ -445,6 +458,14 @@ class App {
     this.moveCamera(opts);
     this.hud.layout();
     this.hud.updateA11y();
+    this.afterFx();
+  }
+
+  /** The line gauge follows the carriage, the loupe shows new ink, the rail shows what's switched in. */
+  afterFx() {
+    this.gauge?.update();
+    this.props?.refreshLoupe();
+    this.toolrail?.sync();
   }
 
   batchBegin() { this.batch++; }
@@ -498,6 +519,7 @@ class App {
     this.hud.layout();
     this.pagestack.updateBrowse();
     this.onLookChange(this.camera.isLooking());
+    this.gauge?.update();
   }
 
   /** Onionskin: a whisper of the neighbouring sheet's text shows through. */
@@ -776,6 +798,7 @@ class App {
     this.toggles = computeToggles(this.doc.settings);
     const T = this.toggles;
     if (prev.imperfection !== T.imperfection || prev.wear !== T.wear) this.onIntent({ type: 'config', c: { imp: T.imperfection, wear: T.wear } });
+    if (!!prev.clog !== !!T.clog || (T.clog && this.state.cfg.clog == null)) { this.clogPending = false; this.onIntent({ type: 'config', c: { clog: !!T.clog } }); }
     this.doc.updated = Date.now();
     this.scheduleSave();
     this.hud.layout();
@@ -800,6 +823,7 @@ class App {
       case 'escape':
         if (this.dialogs.open) { this.dialogs.closeTop(); return; }
         if (this.stampTray.open) { this.stampTray.close(); return; }
+        if (!this.toolrail.brushCard.hidden) { this.toolrail.closeBrush(); return; }
         if (this.props.held) { this.props.putDown(); return; }
         if (this.state.jammed) { this.machine.intent({ type: 'unjam' }); return; }
         if (this.autotype.running) { this.autotype.stop(); return; }

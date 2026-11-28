@@ -1,11 +1,16 @@
-// Things on the desk: a mug of coffee, a pencil and a fountain pen.
-// They sit beside the paper (screen space) and can be picked up. What they
+// Things to use on the paper: a pencil, a fountain pen, a black marker,
+// redaction tape, rubber stamps and a mug of coffee. They come from the tool
+// rail on the right; with "A mug and pens on the desk" on, the mug, pencil
+// and pen also sit beside the paper (screen space) and can be picked up there. What they
 // leave on the paper — rings, drops, a splash, lines, blots, inky thumbprints —
 // goes into the document like a keystroke, so it replays, exports and undoes.
 
 import { clamp } from '../util.js';
 import { fontSizeFor } from '../profiles.js';
 import { stampPreview } from '../render/marks.js';
+import { pitchOf, HALF_PT } from '../model.js';
+import { paintPaper } from '../render/paper.js';
+import { drawMarksRange } from '../render/page.js';
 
 const TAU = Math.PI * 2;
 const HOT_MS = 6 * 60 * 1000; // steam for the first few minutes
@@ -13,6 +18,9 @@ const HELD_ANGLE = 2.2;       // a right hand: tip down-left, the end up-right
 const HAS_KEYBOARD = matchMedia('(hover: hover) and (pointer: fine)').matches;
 const r1 = (v) => Math.round(v * 10) / 10;
 const isDesk = (id) => id === 'pencil' || id === 'pen';
+/** Tools that work along the typed letters: a click takes one letter, a drag runs along them. */
+const isCellTool = (id) => id === 'fluid' || id === 'eraser';
+const LOUPE_MAGS = [3, 6, 12];
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /** Today, the way a date stamp prints it: 27 NOV 2026. */
 export function stampDate(d = new Date()) { return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`; }
@@ -27,12 +35,15 @@ export class Props {
     this.stage = document.querySelector('#stage');
     this.home = {};
     this.mug = null;       // where the mug is drawn
-    this.held = null;      // 'pencil' | 'pen' in hand
-    this.carry = null;     // the mug being carried
+    this.held = null;      // 'pencil' | 'pen' | 'marker' | 'tape' | 'stamp' | 'mug' in hand
+    this.carry = null;     // the desk mug being dragged
+    this.cup = null;       // the mug in hand (taken from the rail): how it's moving
     this.stroke = null;    // a line being drawn
     this.anim = null;      // the mug sliding back
     this.inky = 0;         // thumbprints still to come after fitting a ribbon
     this.redact = null;    // a redaction being dragged out
+    this.paint = null;     // fluid being brushed on, or an eraser being rubbed
+    this.loupe = { el: document.querySelector('#loupe'), mag: 0, raf: 0 };
     this.stampSpec = null; // the stamp in your hand
     this.nextStamp = null; // its tilt and inking for the next press
     this.pressAt = 0;
@@ -49,19 +60,15 @@ export class Props {
   }
 
   get on() { return !!this.app.prefs.look.props; }
-  /** The layer shows when the desk things are out, or when a stamp, marker or tape is in your hand. */
-  get shown() { return this.on || !!this.held; }
+  /** The layer shows when the desk things are out, when something is in your hand, or while the mug goes back. */
+  get shown() { return this.on || !!this.held || !!this.anim; }
 
   /** Turned on: fresh coffee. */
   refill() { this.hotSince = performance.now(); this.tick(); }
 
   // ── layout ──────────────────────────────────────────────────────────
   layout() {
-    if (!this.on) {
-      // Without the desk things, only the stamp tray's tools can be in your hand.
-      if (this.held && isDesk(this.held)) { this.held = null; this.stroke = null; this.stage.style.cursor = ''; }
-      this.carry = this.anim = null;
-    }
+    if (!this.on) this.carry = null;
     if (!this.shown) {
       this.cv.hidden = true;
       this.stage.style.cursor = '';
@@ -76,11 +83,13 @@ export class Props {
     const s = clamp(Math.min(W, H * 1.3) / 1100, 0.58, 1.05);
     this.s = s;
     const R = 64 * s;
-    this.home.mug = { x: W - R * 1.6 - 26 * s, y: Math.min(H - R - Math.max(64, 76 * s), H * 0.74), r: R, hand: 0.5 };
+    // Left of the tool rail, with room for the handle.
+    this.home.mug = { x: W - R * 1.6 - 84 * s, y: Math.min(H - R - Math.max(64, 76 * s), H * 0.74), r: R, hand: 0.5 };
     const pl = 228 * s, nl = 200 * s;
     this.home.pencil = { x: 18 * s + pl * 0.48, y: Math.min(H - 120 * s, H * 0.68), len: pl, w: 11 * s, a: -0.34 };
     this.home.pen = { x: 30 * s + nl * 0.48, y: Math.min(H - 72 * s, H * 0.68 + 52 * s), len: nl, w: 13.5 * s, a: -0.22 };
-    if (!this.carry && !this.anim) this.mug = { ...this.home.mug };
+    this.home.fluid = { len: 150 * s, w: 12 * s };
+    if (!this.carry && !this.anim && this.held !== 'mug') this.mug = this.on ? { ...this.home.mug } : null;
     this.draw();
     this.tick();
   }
@@ -124,17 +133,34 @@ export class Props {
   down(e) {
     if (!this.shown || this.app.loading || this.app.replay.open) return false;
     const x = e.clientX, y = e.clientY;
+    if (this.held === 'mug') {
+      // Set it down where you press (a finger has no hover, so the mug comes to it).
+      e.preventDefault();
+      this.app.audio.ensure();
+      this.mug.x = x; this.mug.y = y;
+      const p = this.pagePoint(x, y);
+      if (p) this.setDown(this.cup, p, true); else this.putDown();
+      return true;
+    }
     if (this.held) {
       e.preventDefault();
       this.app.audio.ensure();
       const other = this.hit(x, y);
       if (other && other !== 'mug') { this.pickUp(other, x, y); return true; }
       if (other === 'mug' || (this.on && isDesk(this.held) && this.onTool(this.held, x, y))) { this.putDown(); if (other === 'mug') this.grabMug(e); return true; }
+      if (this.held === 'loupe' && this.app.camera.screenToPage && this.onSheet(x, y)) {
+        // A click changes the magnification.
+        this.loupe.mag = (this.loupe.mag + 1) % LOUPE_MAGS.length;
+        this.ptr = { x, y };
+        this.renderLoupe();
+        return true;
+      }
       const p = this.pagePoint(x, y);
       if (p) {
         this.ptr = { x, y };
         if (this.held === 'stamp') this.pressStamp(p);
         else if (this.held === 'marker' || this.held === 'tape') this.startRedact(e, p);
+        else if (isCellTool(this.held)) this.startPaint(e, p);
         else this.startStroke(e);
         return true;
       }
@@ -170,24 +196,50 @@ export class Props {
   pickUp(id, x, y, spec) {
     if (this.stroke) this.endStroke(true);
     if (this.redact) this.endRedact(true);
+    if (this.paint) this.endPaint(true);
+    if (this.held === 'loupe' && id !== 'loupe') this.showLoupe(false);
+    if (this.held === 'mug' && id !== 'mug') this.putDown(true);
     this.held = id;
     if (id === 'stamp') { this.stampSpec = spec; this.rollStamp(); }
     if (x != null) this.ptr = { x, y };
     this.stage.style.cursor = id === 'tape' ? 'crosshair' : 'none';
-    const off = HAS_KEYBOARD ? 'Esc or a click on the desk puts it down.' : 'Tap the desk to put it down.';
+    if (id === 'loupe') this.showLoupe(true);
+    const click = HAS_KEYBOARD ? 'click' : 'tap';
+    const off = id === 'mug' ? (HAS_KEYBOARD ? 'Esc puts it back.' : 'Tap the desk to put it back.')
+      : HAS_KEYBOARD ? 'Esc or a click on the desk puts it down.' : 'Tap the desk to put it down.';
     const what = id === 'stamp' ? `${HAS_KEYBOARD ? 'Click' : 'Tap'} the paper to stamp.`
-      : id === 'marker' || id === 'tape' ? `Drag across the text to black it out, or ${HAS_KEYBOARD ? 'click' : 'tap'} a word.` : 'Draw on the paper.';
+      : id === 'marker' || id === 'tape' ? `Drag across the text to black it out, or ${click} a word.`
+      : id === 'mug' ? `Set it down on the paper with a ${click} to leave a ring. Rush it and it spills.`
+      : id === 'fluid' ? `${click[0].toUpperCase() + click.slice(1)} a letter or drag along a word to paint it out. Let it dry before you type on it.`
+      : id === 'eraser' ? `Rub out a letter through the shield with a ${click}, or drag along a word. A faint ghost stays.`
+      : id === 'loupe' ? `Move it over the paper. ${HAS_KEYBOARD ? 'Click' : 'Tap'} to change the magnification.` : 'Draw on the paper.';
     this.app.ui.hint(`${what} ${off}`, 'props', 4500);
     this.layout();
+    if (id === 'mug') {
+      // Off the desk if it was there, into your hand.
+      this.anim = this.carry = null;
+      const now = performance.now(), at = this.ptr || { x: this.home.mug.x, y: this.home.mug.y };
+      this.mug = { ...this.home.mug, x: at.x, y: at.y };
+      this.cup = { lx: at.x, ly: at.y, lt: now, vx: 0, vy: 0, moved: 0, run: 0, drips: 0 };
+      this.draw();
+      this.tick();
+    }
+    this.app.toolrail?.sync();
   }
 
   putDown(quiet) {
     if (this.stroke) this.endStroke(true);
     if (this.redact) this.endRedact(true);
+    if (this.paint) this.endPaint(true);
+    if (this.held === 'loupe') this.showLoupe(false);
+    const mug = this.held === 'mug';
     this.held = null;
+    this.cup = null;
     this.stage.style.cursor = '';
     if (!quiet) this.app.ui.clearHint('props');
+    if (mug) this.goHome(0);
     this.layout();
+    this.app.toolrail?.sync();
   }
 
   // ── stamps ──────────────────────────────────────────────────────────
@@ -245,6 +297,170 @@ export class Props {
     this.draw();
   }
 
+  // ── correction fluid and the eraser ───────────────────────────────
+  startPaint(e, p) {
+    const tool = this.held;
+    this.paint = { id: e.pointerId, tool, a: p, b: p, lx: e.clientX, ly: e.clientY, lt: performance.now(),
+      sound: tool === 'eraser' ? this.app.audio.scribble('eraser') : null };
+    this.paint.spans = this.cellSpans(p, p);
+    this.capture(e);
+    this.draw();
+  }
+
+  movePaint(x, y, now) {
+    const P = this.paint, pg = this.app.state.pages[this.app.state.page];
+    const q = this.app.camera.screenToPage(x, y);
+    P.b = { x: clamp(q.x, 0, pg.w), y: clamp(q.y, 0, pg.h) };
+    P.spans = this.cellSpans(P.a, P.b);
+    P.sound?.move(Math.hypot(x - P.lx, y - P.ly) / Math.max(1, now - P.lt));
+    P.lx = x; P.ly = y; P.lt = now;
+    this.ptr = { x, y };
+    this.draw();
+  }
+
+  endPaint(cancelled) {
+    const P = this.paint;
+    this.paint = null;
+    if (P.sound) {
+      // A click still gets a quick rub back and forth.
+      P.sound.move(1.2);
+      setTimeout(() => P.sound.end(), 160);
+    }
+    if (!cancelled && P.spans.length) {
+      this.mark({ k: P.tool === 'fluid' ? 'fluid' : 'erase', r: P.spans.flat().map(r1), seed: seed() });
+      if (P.tool === 'fluid') this.app.audio.fluid();
+    }
+    this.draw();
+  }
+
+  /**
+   * Letter cells between two points, as [x0, x1, baseline] per line. On typed lines they snap to the
+   * letters (a click takes one); on blank paper, to the machine's character grid on the nearest line.
+   */
+  cellSpans(a, b) {
+    const S = this.app.state, pg = S.pages[S.page];
+    const strikes = pg.marks.filter((m) => m.k === 's');
+    const lines = [...new Set(strikes.map((m) => m.y))].sort((u, v) => u - v);
+    const lineOf = (y) => {
+      let best = null, bd = Infinity;
+      for (const ly of lines) { const d = Math.abs(y - (ly - 3.5)); if (d < bd) { bd = d; best = ly; } }
+      return bd <= 7 ? best : null;
+    };
+    const snapLine = (y) => pg.y0 + Math.round((y + 3.5 - pg.y0) / HALF_PT) * HALF_PT;
+    const p = pitchOf(S);
+    const cellsOn = (ly) => strikes.filter((m) => m.y === ly).map((m) => ({ x0: m.x, x1: m.x + (m.w || 72 / (m.cpi || 10)) })).sort((u, v) => u.x0 - v.x0);
+    const span = (ly, xa, xb, click) => {
+      const cs = cellsOn(ly);
+      if (click) {
+        const c = cs.find((u) => xa >= u.x0 - 0.3 && xa < u.x1 + 0.3);
+        if (c) return [c.x0, c.x1, ly];
+        const g = Math.floor(xa / p) * p;
+        return [g, g + p, ly];
+      }
+      const hit = cs.filter((u) => u.x1 > xa && u.x0 < xb);
+      if (hit.length) return [hit[0].x0, hit[hit.length - 1].x1, ly];
+      return [Math.floor(xa / p) * p, Math.ceil(xb / p) * p, ly];
+    };
+    let la = lineOf(a.y) ?? snapLine(a.y), lb = lineOf(b.y) ?? snapLine(b.y);
+    const [pa, pb] = la < lb || (la === lb && a.x <= b.x) ? [a, b] : [b, a];
+    const [l1, l2] = la <= lb ? [la, lb] : [lb, la];
+    if (Math.abs(l1 - l2) < 0.01) return [span(l1, pa.x, pb.x, Math.hypot(b.x - a.x, b.y - a.y) < 1.5)];
+    // Across lines: the typed lines in between, like selecting text.
+    const out = [];
+    const rows = [...new Set([l1, ...lines.filter((ly) => ly > l1 && ly < l2), l2])];
+    for (const ly of rows) {
+      const cs = cellsOn(ly);
+      if (!cs.length && ly !== l1 && ly !== l2) continue;
+      const xa = ly === l1 ? pa.x : cs.length ? cs[0].x0 : pa.x;
+      const xb = ly === l2 ? pb.x : cs.length ? cs[cs.length - 1].x1 : pb.x;
+      if (xb - xa > 0.5) out.push(span(ly, xa, xb, false));
+    }
+    return out;
+  }
+
+  drawPaintPreview(c, P) {
+    const cam = this.app.camera;
+    c.save();
+    for (const [x0, x1, y] of P.spans) {
+      const a = cam.pageToScreen(x0 - 0.5, y - 10.4), b = cam.pageToScreen(x1 + 0.5, y + 3.2);
+      if (P.tool === 'fluid') {
+        c.fillStyle = 'rgba(252,251,246,0.93)';
+        c.beginPath(); c.roundRect(a.x, a.y, b.x - a.x, b.y - a.y, (b.y - a.y) * 0.4); c.fill();
+      } else {
+        c.fillStyle = 'rgba(236,231,220,0.55)';
+        c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      }
+    }
+    c.restore();
+  }
+
+  // ── the loupe ───────────────────────────────────────────────────────
+  onSheet(x, y) {
+    const pg = this.app.surface?.pg;
+    if (!pg) return false;
+    const p = this.app.camera.screenToPage(x, y);
+    return p.x >= 0 && p.y >= 0 && p.x <= pg.w && p.y <= pg.h;
+  }
+
+  showLoupe(on) {
+    const L = this.loupe;
+    if (!L.el) return;
+    L.el.hidden = !on;
+    if (on && this.ptr) this.renderLoupe();
+  }
+
+  /** Paper and type under the pointer, magnified, drawn fresh at the lens's own resolution. */
+  renderLoupe() {
+    const L = this.loupe;
+    if (L.raf || !L.el) return;
+    L.raf = requestAnimationFrame(() => {
+      L.raf = 0;
+      if (this.held !== 'loupe' || !this.ptr) return;
+      const app = this.app, pg = app.surface.pg, cam = app.camera;
+      const D = Math.round(clamp(Math.min(innerWidth, innerHeight) * 0.3, 160, 260));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const el = L.el;
+      if (el.width !== D * dpr) { el.width = el.height = D * dpr; el.style.width = el.style.height = `${D}px`; }
+      const { x, y } = this.ptr;
+      el.style.transform = `translate(${x - D / 2}px, ${y - D / 2}px)`;
+      const mag = LOUPE_MAGS[L.mag];
+      el.dataset.mag = `${mag}×`;
+      const g = el.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.fillStyle = '#17130f';
+      g.fillRect(0, 0, el.width, el.height);
+      if (!pg) return;
+      const scale = Math.min(128, cam.k * mag * dpr);
+      const p = cam.screenToPage(x, y);
+      const half = (D * dpr) / 2 / scale;
+      const r = { x: Math.max(0, p.x - half), y: Math.max(0, p.y - half) };
+      r.w = Math.min(pg.w, p.x + half) - r.x; r.h = Math.min(pg.h, p.y + half) - r.y;
+      if (r.w > 0 && r.h > 0) {
+        g.save();
+        g.setTransform(scale, 0, 0, scale, (D * dpr) / 2 - p.x * scale, (D * dpr) / 2 - p.y * scale);
+        g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip();
+        const opts = app.surface.opts || {};
+        paintPaper(g, pg, r, scale, opts.carbon ? 'onion' : pg.paper);
+        if (opts.carbon) app.ink.carbonHandling(g, pg);
+        drawMarksRange(app.ink, g, pg, scale, 0, pg.marks.length, opts, r);
+        g.restore();
+      }
+      // The glass: darker towards the rim, a highlight up top.
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const v = g.createRadialGradient(D / 2, D / 2, D * 0.3, D / 2, D / 2, D / 2);
+      v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(20,14,8,0.32)');
+      g.fillStyle = v;
+      g.fillRect(0, 0, D, D);
+      const hl = g.createLinearGradient(0, 0, 0, D * 0.5);
+      hl.addColorStop(0, 'rgba(255,255,255,0.16)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = hl;
+      g.beginPath(); g.ellipse(D * 0.42, D * 0.2, D * 0.3, D * 0.12, -0.35, 0, TAU); g.fill();
+    });
+  }
+
+  /** Something new on the paper while the loupe is over it. */
+  refreshLoupe() { if (this.held === 'loupe') this.renderLoupe(); }
+
   /** Bars covering what lies between two points: snapped to the typed letters, line by line like a text selection. A click covers one word. */
   redactBars(a, b) {
     const S = this.app.state, pg = S.pages[S.page];
@@ -301,33 +517,14 @@ export class Props {
   onMove(e) {
     if (!this.shown) return;
     const x = e.clientX, y = e.clientY, now = performance.now();
+    if (this.held === 'mug' && this.cup) { this.ptr = { x, y }; this.carryTo(this.cup, x, y, now); return; }
     const c = this.carry;
-    if (c && e.pointerId === c.id) {
-      const dt = Math.max(1, now - c.lt), step = Math.hypot(x - c.lx, y - c.ly);
-      c.vx = c.vx * 0.55 + ((x - c.lx) / dt) * 0.45;
-      c.vy = c.vy * 0.55 + ((y - c.ly) / dt) * 0.45;
-      c.moved += step;
-      this.mug.x = x - c.dx; this.mug.y = y - c.dy;
-      // Carried too fast over the paper, it spills.
-      const speed = Math.hypot(c.vx, c.vy);
-      if (speed > 1.6 && c.drips < 5 && this.pagePoint(this.mug.x, this.mug.y)) {
-        c.run += step;
-        if (c.run > 80) {
-          c.run = 0;
-          if (Math.random() < 0.6) {
-            const back = Math.atan2(-c.vy, -c.vx) + (Math.random() - 0.5) * 1.2, d = this.mug.r * (0.2 + Math.random() * 0.5);
-            const p = this.pagePoint(this.mug.x + Math.cos(back) * d, this.mug.y + Math.sin(back) * d);
-            if (p) { this.mark({ k: 'stain', s: 'drop', x: r1(p.x), y: r1(p.y), r: r1(1.5 + Math.random() * 3.2), a: 0, v: 1, seed: seed() }); c.drips++; }
-          }
-        }
-      }
-      c.lx = x; c.ly = y; c.lt = now;
-      this.draw();
-      return;
-    }
+    if (c && e.pointerId === c.id) { this.carryTo(c, x - c.dx, y - c.dy, now, x, y); return; }
     if (this.stroke && e.pointerId === this.stroke.id) { this.extend(x, y, now); return; }
     if (this.redact && e.pointerId === this.redact.id) { this.moveRedact(x, y, now); return; }
+    if (this.paint && e.pointerId === this.paint.id) { this.movePaint(x, y, now); return; }
     this.ptr = { x, y };
+    if (this.held === 'loupe') { this.renderLoupe(); return; }
     if (this.held) { this.draw(); return; }
     const h = e.buttons ? null : this.hit(x, y);
     if (h !== this.hover) {
@@ -336,30 +533,65 @@ export class Props {
     }
   }
 
+  /** The mug moves to (mx, my), following the pointer at (x, y). Carried too fast over the paper, it spills. */
+  carryTo(c, mx, my, now, x = mx, y = my) {
+    const dt = Math.max(1, now - c.lt), step = Math.hypot(x - c.lx, y - c.ly);
+    c.vx = c.vx * 0.55 + ((x - c.lx) / dt) * 0.45;
+    c.vy = c.vy * 0.55 + ((y - c.ly) / dt) * 0.45;
+    c.moved += step;
+    this.mug.x = mx; this.mug.y = my;
+    // Carried too fast over the paper, it spills.
+    const speed = Math.hypot(c.vx, c.vy);
+    if (speed > 1.6 && c.drips < 5 && this.pagePoint(this.mug.x, this.mug.y)) {
+      c.run += step;
+      if (c.run > 80) {
+        c.run = 0;
+        if (Math.random() < 0.6) {
+          const back = Math.atan2(-c.vy, -c.vx) + (Math.random() - 0.5) * 1.2, d = this.mug.r * (0.2 + Math.random() * 0.5);
+          const p = this.pagePoint(this.mug.x + Math.cos(back) * d, this.mug.y + Math.sin(back) * d);
+          if (p) { this.mark({ k: 'stain', s: 'drop', x: r1(p.x), y: r1(p.y), r: r1(1.5 + Math.random() * 3.2), a: 0, v: 1, seed: seed() }); c.drips++; }
+        }
+      }
+    }
+    c.lx = x; c.ly = y; c.lt = now;
+    this.draw();
+  }
+
   onUp(e, cancelled) {
     if (!this.shown) return;
     if (this.redact && e.pointerId === this.redact.id) { this.endRedact(cancelled); return; }
+    if (this.paint && e.pointerId === this.paint.id) { this.endPaint(cancelled); return; }
     const c = this.carry;
     if (c && e.pointerId === c.id) {
       this.carry = null;
       this.stage.style.cursor = this.hit(e.clientX, e.clientY) === 'mug' ? 'grab' : '';
       const m = this.mug;
       const p = !cancelled && c.moved > 6 ? this.pagePoint(m.x, m.y) : null;
-      if (p) {
-        // Set down on the paper: the ring stays when the mug goes back.
-        const r = clamp((m.r * 0.84) / this.app.camera.k, 20, 140);
-        const speed = Math.hypot(c.vx, c.vy);
-        this.mark({ k: 'stain', s: 'ring', x: r1(p.x), y: r1(p.y), r: r1(r), a: 0, v: 1, seed: seed() });
-        if (speed > 1.1) this.mark({ k: 'stain', s: 'splash', x: r1(p.x), y: r1(p.y), r: r1(r), a: Math.round(Math.atan2(c.vy, c.vx) * 100) / 100, v: Math.min(1, speed / 2.4), seed: seed() });
-        this.app.audio.cup(1);
-        this.goHome(450);
-      } else {
+      if (p) this.setDown(c, p);
+      else {
         if (c.moved > 6) this.app.audio.cup(0.5);
         this.goHome(0);
       }
       return;
     }
     if (this.stroke && e.pointerId === this.stroke.id) this.endStroke(cancelled);
+  }
+
+  /** The mug set down on the paper: the ring stays when it goes back. In a hurry, it splashes. */
+  setDown(c, p, fromHand) {
+    const m = this.mug;
+    const r = clamp((m.r * 0.84) / this.app.camera.k, 20, 140);
+    const speed = Math.hypot(c.vx, c.vy);
+    this.mark({ k: 'stain', s: 'ring', x: r1(p.x), y: r1(p.y), r: r1(r), a: 0, v: 1, seed: seed() });
+    if (speed > 1.1) this.mark({ k: 'stain', s: 'splash', x: r1(p.x), y: r1(p.y), r: r1(r), a: Math.round(Math.atan2(c.vy, c.vx) * 100) / 100, v: Math.min(1, speed / 2.4), seed: seed() });
+    this.app.audio.cup(1);
+    if (fromHand) {
+      this.held = null; this.cup = null;
+      this.stage.style.cursor = '';
+      this.app.ui.clearHint('props');
+      this.app.toolrail?.sync();
+    }
+    this.goHome(450);
   }
 
   /** A plain tap on the sheet (no drag): inky fingers leave a print. */
@@ -381,9 +613,18 @@ export class Props {
 
   mark(ev) { this.app.append({ t: this.app.docT(), ...ev }); }
 
+  /** The mug goes back: to its place on the desk, or shrinking into its button on the rail. */
   goHome(delay) {
+    if (!this.mug) return;
     const reduce = this.app.reducedMotion;
-    this.anim = { from: { ...this.mug }, t0: performance.now() + delay, dur: reduce ? 0 : 340 };
+    let to = this.home.mug, vanish = false;
+    if (!this.on) {
+      const b = this.app.toolrail?.anchor('mug');
+      to = b ? { ...this.home.mug, x: b.left + b.width / 2, y: b.top + b.height / 2, r: 9 } : { ...this.home.mug, r: 0 };
+      vanish = true;
+    }
+    this.anim = { from: { ...this.mug }, to, vanish, t0: performance.now() + delay, dur: reduce ? 0 : vanish ? 300 : 340 };
+    this.cv.hidden = false;
     this.draw();
     this.tick();
   }
@@ -441,7 +682,7 @@ export class Props {
 
   // ── animation ───────────────────────────────────────────────────────
   steam(now) {
-    if (this.app.reducedMotion || !this.on) return 0;
+    if (this.app.reducedMotion || !this.mug) return 0;
     const age = now - this.hotSince;
     return age < HOT_MS ? Math.min(1, (HOT_MS - age) / 60000) : 0;
   }
@@ -454,11 +695,14 @@ export class Props {
       const now = performance.now();
       let busy = false;
       if (this.anim) {
-        const A = this.anim, h = this.home.mug;
+        const A = this.anim, h = A.to;
         const p = A.dur ? clamp((now - A.t0) / A.dur, 0, 1) : now >= A.t0 ? 1 : 0;
         const e = 1 - Math.pow(1 - p, 3);
-        this.mug = { ...h, x: A.from.x + (h.x - A.from.x) * e, y: A.from.y + (h.y - A.from.y) * e };
-        if (p >= 1) this.anim = null;
+        this.mug = { ...h, x: A.from.x + (h.x - A.from.x) * e, y: A.from.y + (h.y - A.from.y) * e, r: A.from.r + (h.r - A.from.r) * e };
+        if (p >= 1) {
+          this.anim = null;
+          if (A.vanish) { this.mug = null; this.layout(); return; }
+        }
         busy = true;
       }
       // A fountain pen resting on the paper bleeds a blot.
@@ -494,12 +738,14 @@ export class Props {
         this.toolShadow(c, h.x, h.y, h.a, h.len, h.w, 3, 5, 6);
         this.drawTool(c, id, h.x, h.y, h.a, h.len, h.w);
       }
-      this.drawMug(c, this.mug, !!this.carry, now);
     }
+    if (this.mug) this.drawMug(c, this.mug, !!this.carry || this.held === 'mug' || !!this.anim?.vanish, now);
     if (this.stroke) this.drawPreview(c, this.stroke);
     if (this.redact) this.drawRedactPreview(c, this.redact);
+    if (this.paint) this.drawPaintPreview(c, this.paint);
     if (this.held === 'stamp') this.drawHeldStamp(c, now);
-    else if (this.held && this.held !== 'tape' && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke || !!this.redact);
+    else if (this.held === 'eraser') { if (this.ptr) this.drawShield(c, this.ptr.x, this.ptr.y, !!this.paint); }
+    else if (this.held && this.held !== 'tape' && this.held !== 'mug' && this.held !== 'loupe' && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke || !!this.redact || !!this.paint);
   }
 
   drawRedactPreview(c, R) {
@@ -551,7 +797,8 @@ export class Props {
     c.save();
     c.translate(x, y);
     c.rotate(a);
-    if (id === 'pencil') this.pencilShape(c, len, w); else if (id === 'marker') this.markerShape(c, len, w); else this.penShape(c, len, w);
+    if (id === 'pencil') this.pencilShape(c, len, w); else if (id === 'marker') this.markerShape(c, len, w);
+    else if (id === 'fluid') this.fluidShape(c, len, w); else this.penShape(c, len, w);
     c.restore();
   }
 
@@ -722,6 +969,82 @@ export class Props {
   }
 
   /** A fat black felt-tip marker with a chisel tip and a white label. */
+  /** The brush from a bottle of correction fluid: its cap is the handle, the bristles loaded white. */
+  fluidShape(c, L, W) {
+    const h = W / 2, x0 = -L / 2, x1 = L / 2;
+    const capEnd = x0 + L * 0.42, stemEnd = x1 - L * 0.16;
+    const vg = (hh, stops) => { const g = c.createLinearGradient(0, -hh, 0, hh); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
+    // Bristles, dripping with fluid.
+    c.fillStyle = vg(h * 0.7, [[0, '#ffffff'], [0.5, '#f3f1ea'], [1, '#cfcabd']]);
+    c.beginPath();
+    c.moveTo(stemEnd - 1, -h * 0.5);
+    c.quadraticCurveTo(x1 - L * 0.03, -h * 0.55, x1, 0);
+    c.quadraticCurveTo(x1 - L * 0.03, h * 0.55, stemEnd - 1, h * 0.5);
+    c.closePath(); c.fill();
+    // Wire stem.
+    c.fillStyle = vg(h * 0.2, [[0, '#d9d9de'], [0.5, '#8b8b93'], [1, '#55555c']]);
+    c.fillRect(capEnd - 1, -h * 0.16, stemEnd - capEnd + 1, h * 0.32);
+    // The cap: ribbed white plastic with a coloured top.
+    c.fillStyle = vg(h, [[0, '#f8f8f6'], [0.3, '#ffffff'], [0.7, '#d6d4cf'], [1, '#a8a59f']]);
+    c.beginPath(); c.roundRect(x0 + L * 0.06, -h, capEnd - x0 - L * 0.06, h * 2, h * 0.25); c.fill();
+    c.strokeStyle = 'rgba(120,116,108,0.35)';
+    c.lineWidth = Math.max(0.6, W * 0.06);
+    for (let i = 1; i < 6; i++) { const x = x0 + L * 0.06 + ((capEnd - x0 - L * 0.06) * i) / 6; c.beginPath(); c.moveTo(x, -h * 0.9); c.lineTo(x, h * 0.9); c.stroke(); }
+    c.fillStyle = vg(h * 0.9, [[0, '#d23a2c'], [0.4, '#f0584a'], [1, '#8f1f16']]);
+    c.beginPath(); c.roundRect(x0, -h * 0.9, L * 0.08, h * 1.8, [h * 0.4, 0, 0, h * 0.4]); c.fill();
+  }
+
+  /**
+   * The erasing shield: a thin steel card with slots, held flat on the paper so only the letter in the
+   * slot gets rubbed. The round typewriter eraser sits on it, its brush up.
+   */
+  drawShield(c, x, y, rubbing) {
+    const cam = this.app.camera, k = cam.k, s = this.s || 1;
+    const S = this.app.state;
+    const cell = pitchOf(S) * k, lineH = 13.6 * k;
+    const sw = Math.max(cell * 9, 120 * s), sh = Math.max(lineH * 3.4, 60 * s);
+    c.save();
+    c.translate(x, y);
+    c.rotate(-0.04);
+    // Shadow, then the steel.
+    c.shadowColor = 'rgba(14,8,2,0.45)'; c.shadowBlur = 8 * s; c.shadowOffsetX = 3 * s; c.shadowOffsetY = 5 * s;
+    const card = new Path2D();
+    card.roundRect(-sw * 0.5, -sh * 0.55, sw, sh, 6 * s);
+    // The slot sits right under the pointer: one letter wide, one line tall.
+    const slot = new Path2D();
+    slot.roundRect(-cell * 0.55, -lineH * 0.78, cell * 1.1, lineH, Math.min(3, cell * 0.2));
+    // A few other slot shapes along the card, as on the real thing.
+    const extra = [[-sw * 0.36, -sh * 0.32, cell * 2.2, lineH * 0.55], [sw * 0.2, -sh * 0.36, cell * 3.2, lineH * 0.35], [sw * 0.24, sh * 0.12, cell * 0.7, lineH * 0.7], [-sw * 0.34, sh * 0.14, cell * 1.6, lineH * 0.3]];
+    for (const [ex, ey, ew, eh] of extra) slot.roundRect(ex, ey, ew, eh, Math.min(eh / 2, 3));
+    const steel = c.createLinearGradient(-sw / 2, -sh / 2, sw / 2, sh / 2);
+    steel.addColorStop(0, '#d9dbde'); steel.addColorStop(0.4, '#f2f3f4'); steel.addColorStop(0.55, '#b9bcc1'); steel.addColorStop(1, '#e4e6e8');
+    c.fillStyle = steel;
+    const both = new Path2D(); both.addPath(card); both.addPath(slot);
+    c.fill(both, 'evenodd');
+    c.shadowColor = 'transparent';
+    c.strokeStyle = 'rgba(70,74,80,0.55)'; c.lineWidth = 1;
+    c.stroke(card); c.stroke(slot);
+    // The eraser: a pink rubber wheel in a metal collar, its brush pointing up and away.
+    const er = 15 * s, ex = sw * 0.06 + er * 0.4, ey = -lineH * 0.2 - (rubbing ? 0 : 4 * s);
+    c.save();
+    c.translate(ex, ey);
+    c.rotate(-0.7);
+    c.shadowColor = 'rgba(14,8,2,0.4)'; c.shadowBlur = 6 * s; c.shadowOffsetX = 3 * s; c.shadowOffsetY = 4 * s;
+    c.fillStyle = '#2a2a2e';
+    c.fillRect(er * 0.5, -er * 0.16, er * 3.4, er * 0.32);
+    c.shadowColor = 'transparent';
+    c.strokeStyle = '#1b1b1d'; c.lineWidth = 1.1 * s; c.lineCap = 'round';
+    for (let i = -3; i <= 3; i++) { c.beginPath(); c.moveTo(er * 3.8, i * er * 0.06); c.lineTo(er * 4.7, i * er * 0.16); c.stroke(); }
+    const rub = c.createRadialGradient(-er * 0.3, -er * 0.3, er * 0.1, 0, 0, er);
+    rub.addColorStop(0, '#f2a0a0'); rub.addColorStop(1, '#c86f74');
+    c.fillStyle = rub;
+    c.beginPath(); c.ellipse(0, 0, er, er * 0.42, 0, 0, TAU); c.fill();
+    c.fillStyle = '#9a9ca2';
+    c.beginPath(); c.ellipse(er * 0.45, 0, er * 0.18, er * 0.46, 0, 0, TAU); c.fill();
+    c.restore();
+    c.restore();
+  }
+
   markerShape(c, L, W) {
     const h = W / 2, x0 = -L / 2, bodyEnd = L / 2 - L * 0.2, collarEnd = L / 2 - L * 0.08, x1 = L / 2;
     const vg = (hh, stops) => { const g = c.createLinearGradient(0, -hh, 0, hh); stops.forEach(([o, col]) => g.addColorStop(o, col)); return g; };
