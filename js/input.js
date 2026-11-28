@@ -2,6 +2,7 @@
 // pointer and wheel gestures. Turns key presses into intents for the machine.
 
 import { decompose } from './profiles.js';
+import { matchShortcut } from './ui/shortcuts.js';
 
 const TYPING_TARGET_OK = (t) => !t || t.id === 'trap' || t === document.body || t.closest?.('#stage');
 
@@ -51,6 +52,12 @@ export class Input {
     s.addEventListener('pointerup', (e) => this.onPointerUp(e));
     s.addEventListener('pointercancel', (e) => this.onPointerUp(e, true));
     s.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    // The right button moves the page: no browser menu on the desk, the paper or the chips over it.
+    // Text fields keep theirs, for copy and paste.
+    window.addEventListener('contextmenu', (e) => {
+      const t = e.target;
+      if (t && t.closest && (t.closest('#stage') || t.closest('#ui')) && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) e.preventDefault();
+    });
     window.addEventListener('mousemove', () => this.app.ui?.wake());
   }
 
@@ -68,8 +75,14 @@ export class Input {
     if (k === 'Escape') { e.preventDefault(); app.shortcut('escape', e); return; }
     if (app.ui?.modalOpen) return; // dialogs own the keyboard
     if (altOnly && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); app.shortcut('debug'); return; }
-    if (altOnly && !e.shiftKey && e.code === 'KeyP') { e.preventDefault(); app.shortcut('replay'); return; }
-    if (altOnly && !e.shiftKey && e.code === 'KeyK') { e.preventDefault(); app.shortcut('keys'); return; }
+    const hit = matchShortcut(e);
+    // A few work from anywhere (menu open, a field focused): sound, save, documents, the card, replay.
+    const inField = inUi && /^(INPUT|TEXTAREA)$/.test(target.tagName) && !/^(range|checkbox|radio|button)$/.test(target.type);
+    if (hit && hit.row.global && !(inField && e.altKey)) {
+      e.preventDefault();
+      app.shortcut(hit.row.id, hit.arg);
+      return;
+    }
     if (app.ui?.menuOpen) {
       if (!inUi || !/^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName) || target.type === 'range' || target.type === 'checkbox' || target.type === 'radio') {
         if ((k === 'm' || k === 'M') && !mod && !e.altKey) { e.preventDefault(); app.shortcut('mute'); }
@@ -83,26 +96,12 @@ export class Input {
     }
     if (e.isComposing || e.keyCode === 229) return;
 
-    let sc = null;
-    if (mod && !e.altKey && k === 'Enter') sc = ['newSheet'];
-    else if (mod && e.shiftKey && k === 'Backspace') sc = ['intent', { type: 'correctWord' }];
-    else if (e.shiftKey && !mod && !e.altKey && k === 'Backspace') sc = ['intent', { type: 'correct' }];
-    else if (mod && !e.shiftKey && !e.altKey && (k === 'z' || k === 'Z')) sc = ['intent', { type: 'undo' }];
-    else if (e.ctrlKey && !e.altKey && (k === '.' || e.code === 'Period')) sc = ['intent', { type: 'marginRelease' }];
-    else if (altOnly && e.code === 'KeyR') sc = ['intent', { type: 'ribbonToggle' }];
-    else if (altOnly && !e.shiftKey && e.code === 'KeyX') sc = ['trash'];
-    else if (altOnly && /^Digit[0-9]$/.test(e.code)) sc = ['machineN', (Number(e.code.slice(5)) + 9) % 10];
-    else if (altOnly && (e.code === 'BracketLeft' || e.code === 'BracketRight')) sc = ['machineStep', e.code === 'BracketLeft' ? -1 : 1];
-    else if (altOnly && !e.shiftKey && e.code === 'KeyI') sc = ['shuttle'];
-    else if (altOnly && !e.shiftKey && e.code === 'KeyL') sc = ['lcd'];
-    else if (mod && !e.altKey && (k === '0' || e.code === 'Digit0')) sc = ['fit'];
-    else if (mod && !e.altKey && (k === '=' || k === '+' || e.code === 'Equal' || e.code === 'NumpadAdd')) sc = ['zoomStep', 1];
-    else if (mod && !e.altKey && (k === '-' || k === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract')) sc = ['zoomStep', -1];
-    if (sc) {
+    // Shift+Backspace is the typewriter's own correction key, not a shortcut.
+    if (e.shiftKey && !mod && !e.altKey && k === 'Backspace') { e.preventDefault(); this.focus(); this.intent({ type: 'correct' }); return; }
+    if (hit) {
       e.preventDefault();
       this.focus();
-      if (sc[0] === 'intent') this.intent(sc[1]);
-      else app.shortcut(sc[0], sc[1]);
+      app.shortcut(hit.row.id, hit.arg);
       return;
     }
     if (mod && !altGr) return; // leave the browser's own shortcuts alone (Ctrl+C, Ctrl+V → paste event, …)
@@ -190,6 +189,16 @@ export class Input {
     const app = this.app;
     app.audio.ensure();
     if (app.hammer.hitJam(e.clientX, e.clientY)) { e.preventDefault(); this.intent({ type: 'unjam' }); return; }
+    // Right or middle button: always a drag of the page, whatever is in your hand.
+    const pan = e.pointerType === 'mouse' && (e.button === 2 || e.button === 1);
+    if (pan) {
+      e.preventDefault();
+      if (this.pointers.size) return;
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, type: e.pointerType, pan: true });
+      try { this.stage.setPointerCapture(e.pointerId); } catch { /* */ }
+      this.drag = { moved: false, pan: true, cursor: this.stage.style.cursor };
+      return;
+    }
     if (e.button === 0 && !e.altKey && this.pointers.size === 0 && app.props.down(e)) return;
     if (e.altKey && e.button === 0) {
       e.preventDefault();
@@ -223,7 +232,11 @@ export class Input {
       return;
     }
     if (this.drag) {
-      if (!this.drag.moved && Math.hypot(p.x - p.x0, p.y - p.y0) > 5) this.drag.moved = true;
+      if (!this.drag.moved && Math.hypot(p.x - p.x0, p.y - p.y0) > (this.drag.pan ? 1 : 5)) {
+        this.drag.moved = true;
+        // A grabbing hand while the right button moves the page (a tool in hand keeps its own look).
+        if (this.drag.pan && !app.props.held) this.stage.style.cursor = 'grabbing';
+      }
       if (this.drag.moved) app.camera.lookBy(dx, dy);
     }
   }
@@ -234,7 +247,9 @@ export class Input {
     if (this.pointers.size < 2) this.pinch = null;
     if (!p) return;
     const wasDrag = this.drag && this.drag.moved;
+    if (this.drag?.pan && !this.app.props.held) this.stage.style.cursor = this.drag.cursor || '';
     if (this.pointers.size === 0) this.drag = null;
+    if (p.pan) return;
     if (!cancelled && !wasDrag) {
       if (this.pointers.size === 0) this.app.props.tap(p.x0, p.y0);
       this.focus();

@@ -5,7 +5,7 @@
 import { el } from '../util.js';
 import { PageSurface } from '../render/page.js';
 import { HALF_PT, MM, livePages, pageText, countWords, baselineY } from '../model.js';
-import { MOD } from './shortcuts.js';
+import { MOD, keyOf } from './shortcuts.js';
 
 const HAS_KEYBOARD = matchMedia('(hover: hover) and (pointer: fine)').matches;
 
@@ -101,6 +101,7 @@ export class PageStack {
   updateTab(n) {
     this.tabCount.textContent = String(n);
     this.tab.setAttribute('aria-label', `Show sheets (${n})`);
+    this.tab.title = `Sheets: ${keyOf('sheetPrev')} looks through them`;
   }
 
   /** Until you've opened the strip yourself, the tab nudges after a new sheet to show where the earlier ones went. */

@@ -297,7 +297,7 @@ export const MACHINES = [
   // ── Modern ─────────────────────────────────────────────────────────────
   {
     id: 'nakajima', group: 'modern', name: 'Nakajima WPT-150', era: '2010s–today electronic · daisywheel',
-    blurb: 'A new electronic. Type into its one-line display and fix mistakes there; Return prints the whole line in a burst. Alt+L switches to direct printing.',
+    blurb: 'A new electronic. Type into its one-line display and fix mistakes there; Return prints the whole line in a burst. Alt+Shift+L switches to direct printing.',
     kind: 'daisy', pitchCpi: 10,
     font: { family: 'PT Mono', weight: 400, sizePt: 12, fallbacks: ['Courier Prime', 'IBM Plex Mono'], xScale: 1, spreadPt: 0.08 },
     charset: { mode: 'full', native: 'äöüÄÖÜßéèàçñ', missing: [], hints: {} },

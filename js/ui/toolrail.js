@@ -13,6 +13,7 @@
 import { el } from '../util.js';
 import { REDACTION_CODES, machineById } from '../profiles.js';
 import { clogLevel, CLOG_START } from '../model.js';
+import { keyHint } from './shortcuts.js';
 
 const S = (d) => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
 const ICONS = {
@@ -63,7 +64,7 @@ export class ToolRail {
     GROUPS.forEach((group, gi) => {
       if (gi) this.el.append(el('span', { class: 'rail-sep', 'aria-hidden': 'true' }));
       for (const [id, label] of group) {
-        const b = el('button', { class: 'rail-btn', type: 'button', 'data-tool': id, 'aria-label': label, title: label });
+        const b = el('button', { class: 'rail-btn', type: 'button', 'data-tool': id, 'aria-label': label, title: label + keyHint(`tool:${id}`) });
         if (id === 'stamp' || id === 'brush') { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false'); }
         if (id === 'ditto' || id === 'envelope') b.setAttribute('aria-haspopup', 'dialog');
         else if (id !== 'brush') b.setAttribute('aria-pressed', 'false');
@@ -101,7 +102,8 @@ export class ToolRail {
     if (!shut) requestAnimationFrame(() => this.el.querySelector('.rail-btn')?.focus({ preventScroll: true }));
   }
 
-  choose(id) {
+  /** A tool's button, or its Alt + letter (then it comes to the pointer if it's over the desk). */
+  choose(id, fromKey) {
     const app = this.app, P = app.props;
     if (NARROW.matches) this.fold(true);
     if (id !== 'brush') this.closeBrush(false);
@@ -121,7 +123,8 @@ export class ToolRail {
     else {
       // It starts at its button and follows the pointer onto the desk.
       const r = this.anchor(id);
-      P.pickUp(id, r.left + r.width / 2, r.top + r.height / 2);
+      const at = fromKey && P.ptr ? P.ptr : { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      P.pickUp(id, at.x, at.y);
     }
     app.input.focus();
   }

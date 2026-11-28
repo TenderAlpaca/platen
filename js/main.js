@@ -32,6 +32,7 @@ import { onStampFont } from './render/marks.js';
 import { StampTray, DEFAULT_STAMP_PREFS } from './ui/stamptray.js';
 import { ToolRail } from './ui/toolrail.js';
 import { LineGauge } from './ui/gauge.js';
+import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
 
 const $ = (s) => document.querySelector(s);
@@ -732,11 +733,10 @@ class App {
     this.audio.ensure();
     this.onIntent({ type: 'machine', m: id });
     const p = machineById(id);
-    const ALT = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌥' : 'Alt+';
     // Machines that work differently say how, once per session.
     let how = '';
     if (p.mechanics.lineMemory && this.lcd.on) how = ' — type into the display, Return prints the line';
-    else if (p.faces) how = ` — ${ALT}I swaps to the italic shuttle`;
+    else if (p.faces) how = ` — ${keyOf('shuttle')} swaps to the italic shuttle`;
     else if (p.mechanics.blindPt && this.toggles.blind !== false) how = " — capitals only, and you won't see a line until you roll it up";
     else if (p.proportional) how = ' — proportional spacing';
     this.seenHow = this.seenHow || new Set();
@@ -831,20 +831,32 @@ class App {
         this.menu?.toggle();
         return;
       case 'newSheet': this.onIntent({ type: 'newSheet' }); return;
+      case 'correctWord': this.onIntent({ type: 'correctWord' }); return;
+      case 'undo': this.onIntent({ type: 'undo' }); return;
+      case 'marginRelease': this.onIntent({ type: 'marginRelease' }); return;
+      case 'ribbon': this.onIntent({ type: 'ribbonToggle' }); return;
       case 'machineN': if (MACHINES[arg]) this.switchMachine(MACHINES[arg].id); return;
-      case 'machineStep': {
+      case 'machinePrev': case 'machineNext': case 'machineStep': {
+        const d = name === 'machinePrev' ? -1 : name === 'machineNext' ? 1 : arg;
         const i = MACHINES.findIndex((m) => m.id === this.state.m);
-        this.switchMachine(MACHINES[(i + arg + MACHINES.length) % MACHINES.length].id);
+        this.switchMachine(MACHINES[(i + d + MACHINES.length) % MACHINES.length].id);
         return;
       }
       case 'shuttle': this.onIntent({ type: 'shuttle' }); return;
       case 'lcd': if (!this.loading && !this.replay.open) this.lcd.toggle(); return;
       case 'fit': this.camera.fit(); return;
-      case 'zoomStep': this.zoombar.step(arg); return;
+      case 'zoomIn': case 'zoomOut': case 'zoomStep': this.zoombar.step(name === 'zoomIn' ? 1 : name === 'zoomOut' ? -1 : arg); return;
+      case 'sheetPrev': case 'sheetNext': this.stepSheet(name === 'sheetPrev' ? -1 : 1); return;
       case 'replay': if (!this.loading) this.replay.toggleOpen(); return;
       case 'debug': this.debug.toggle(); return;
       case 'trash': this.trashSheet(); return;
       case 'keys': this.keysHelp.toggle(); return;
+      case 'save':
+        this.saveNow().then(() => this.ui.toast(this.store.backend === 'memory' ? 'This browser can’t keep documents here: export it from the menu' : 'Saved'));
+        return;
+      case 'open': if (this.replay.open) this.replay.close(); this.menu?.open('documents'); return;
+      case 'newDoc': if (!this.loading) this.newDocument(); return;
+      case 'pdf': this.exporter.run('PDF', () => this.exporter.pdf()); return;
       case 'mute':
         this.audio.setMix({ muted: !this.audio.mix.muted });
         this.savePrefs();
@@ -853,7 +865,23 @@ class App {
         this.ui.hint(this.audio.mix.muted ? 'Sound muted' : 'Sound on', 'mute', 1400);
         return;
       default:
+        // The tool rail: Alt + a letter picks a tool up, or puts it down again.
+        if (name.startsWith('tool:') && !this.loading && !this.replay.open) {
+          if (this.menu?.isOpen) this.menu.close();
+          this.toolrail.choose(name.slice(5), true);
+        }
     }
+  }
+
+  /** Alt+↑ / Alt+↓: the sheet before or after the one on show; past the ends, back to the machine. */
+  stepSheet(d) {
+    if (this.replay.open || this.loading) return;
+    const live = livePages(this.state).map(({ pg }) => pg.idx);
+    const at = live.indexOf(this.viewPage);
+    const to = live[at + d];
+    if (to == null) { this.ui.hint(d < 0 ? 'That’s the first sheet' : 'That’s the last sheet', 'sheets', 1400); return; }
+    if (to === this.state.page) { this.ensureCarriageView(true); this.pagestack.update(); return; }
+    this.browseSheet(to, false);
   }
 
   onPaste(text) {

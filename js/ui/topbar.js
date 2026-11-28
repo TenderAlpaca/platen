@@ -5,6 +5,7 @@
 
 import { machineById } from '../profiles.js';
 import { livePages } from '../model.js';
+import { keyHint } from './shortcuts.js';
 
 export class TopBar {
   constructor(app) {
@@ -17,6 +18,7 @@ export class TopBar {
     this.machineBtn = $('#tb-machine');
     this.machineName = $('#tb-machine .tb-label');
     this.soundBtn = $('#tb-sound');
+    this.machineBtn.title = `Choose a machine${keyHint('machinePrev')}`;
     this.docBtn.addEventListener('click', () => app.menu?.open('documents'));
     this.machineBtn.addEventListener('click', () => app.menu?.open('machine'));
     // Mute acts in place, so the keyboard goes straight back to the paper (typing and Ctrl+V keep working).
@@ -32,7 +34,7 @@ export class TopBar {
     this.saveEl.dataset.state = s.state;
     this.docBtn.title = s.state === 'unavailable'
       ? 'This browser can’t store documents here, so your work isn’t saved. Export it from the menu.'
-      : 'Documents';
+      : `Documents${keyHint('open')}`;
   }
 
   refresh() {
@@ -44,7 +46,7 @@ export class TopBar {
     app.pagestack?.updateTab(n);
     const muted = !!app.audio.mix.muted;
     this.soundBtn.setAttribute('aria-pressed', String(muted));
-    this.soundBtn.title = muted ? 'Sound is off — click to turn it on' : 'Mute';
+    this.soundBtn.title = (muted ? 'Sound is off: click to turn it on' : 'Mute') + keyHint('mute');
     this.soundBtn.classList.toggle('muted', muted);
   }
 }

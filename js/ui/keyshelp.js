@@ -1,9 +1,13 @@
-// Shortcut card: opt-in, opened from the small "Shortcuts" button on the
-// desk, Alt+K, or the menu. Rows for one machine only show on that machine.
+// Shortcut card: opt-in, opened from the small "Shortcuts" button on the desk,
+// Ctrl+/ (⌘/), or the menu. Built from the same keymap the keyboard runs on.
+// Rows for one machine only show on that machine; Undo says when Realism has it off.
 
 import { el } from '../util.js';
 import { machineById } from '../profiles.js';
-import { SHORTCUT_GROUPS, ALT } from './shortcuts.js';
+import { KEYMAP, SCHEME, keyHint } from './shortcuts.js';
+
+/** One row per action that has keys to show (aliases like "next machine" ride on their pair). */
+export function shortcutRows(group) { return group.filter((r) => r.keys); }
 
 export class KeysHelp {
   constructor(app) {
@@ -12,12 +16,12 @@ export class KeysHelp {
     this.btn = document.querySelector('#kh-btn');
     this.rows = new Map();
     const body = el('div', { class: 'kh-body' });
-    for (const [group, rows] of SHORTCUT_GROUPS) {
+    for (const [group, rows] of KEYMAP) {
       const list = el('dl', {});
-      for (const [keys, label, id] of rows) {
-        const dt = el('dt', {}, keys.map((k) => el('kbd', { text: k })));
-        const dd = el('dd', { text: label });
-        if (id) this.rows.set(id, [dt, dd]);
+      for (const r of shortcutRows(rows)) {
+        const dt = el('dt', {}, r.keys.map((k) => el('kbd', { text: k })));
+        const dd = el('dd', { text: r.label });
+        this.rows.set(r.id, [dt, dd, r]);
         list.append(dt, dd);
       }
       body.append(el('h4', { text: group }), list);
@@ -25,8 +29,10 @@ export class KeysHelp {
     this.el.append(
       el('header', {},
         el('span', { text: 'Keyboard shortcuts' }),
-        el('button', { class: 'kh-close', type: 'button', 'aria-label': `Close shortcuts (${ALT}+K)`, title: `Close (${ALT}+K)`, onclick: () => this.set(false, true) }, '×')),
+        el('button', { class: 'kh-close', type: 'button', 'aria-label': `Close shortcuts${keyHint('keys')}`, title: `Close${keyHint('keys')}`, onclick: () => this.set(false, true) }, '×')),
+      el('p', { class: 'kh-scheme', text: SCHEME }),
       body);
+    if (this.btn) this.btn.title = `Keyboard shortcuts${keyHint('keys')}`;
     this.btn?.addEventListener('click', () => this.set(true, true));
   }
 
@@ -55,11 +61,16 @@ export class KeysHelp {
   refresh() {
     const prof = this.app.state ? machineById(this.app.state.m) : null;
     const undoOn = !!this.app.toggles?.undo;
-    const undo = this.rows.get('undo');
-    undo.forEach((n) => n.classList.toggle('off', !undoOn));
-    undo[1].textContent = undoOn ? 'Undo' : 'Undo (turned off in Realism)';
-    this.rows.get('shuttle').forEach((n) => { n.hidden = !prof?.faces; });
-    this.rows.get('lcd').forEach((n) => { n.hidden = !prof?.mechanics.lineMemory; });
+    for (const [dt, dd, r] of this.rows.values()) {
+      if (r.when === 'undo') {
+        [dt, dd].forEach((n) => n.classList.toggle('off', !undoOn));
+        dd.textContent = undoOn ? r.label : `${r.label} (turned off in Realism)`;
+      }
+      if (r.when === 'shuttle' || r.when === 'lcd') {
+        const show = r.when === 'shuttle' ? !!prof?.faces : !!prof?.mechanics.lineMemory;
+        dt.hidden = dd.hidden = !show;
+      }
+    }
     if (!this.el.hidden) document.documentElement.style.setProperty('--kh-h', `${this.el.offsetHeight}px`);
   }
 }

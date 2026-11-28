@@ -9,7 +9,8 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
 - **Three realism presets:** Authentic, Comfortable and Modern, each of which can be fine-tuned.
 - **Paper:** bond, cream, aged, onionskin, legal pad or notebook, in A4 or US Letter.
 - **The desk:** 10 desk surfaces, a desk lamp, window daylight, candlelight, or light that follows the clock, and background rain, café, fireplace or clock sounds.
-- **Zoom** from the whole page down to a single letter filling the screen: the slider in the bottom-right corner, Ctrl+scroll, Ctrl + plus/minus, or a pinch.
+- **Zoom** from the whole page down to a single letter filling the screen: the slider in the bottom-right corner, Ctrl+scroll, Ctrl + plus/minus, or a pinch. Drag with the right mouse button (or scroll) to move around the page.
+- **Keyboard shortcuts for everything**, on one rule: plain keys type, Ctrl (⌘ on a Mac) does what it does in any app, and Alt (⌥) works the machine and the desk, mostly by first letter (Alt+P pencil, Alt+S stamps, Alt+R red ribbon…). Ctrl+/ shows them all on a card; every button's tooltip shows its keys too.
 - **The tool rail** on the right edge holds what a typist keeps within reach (on a phone it folds into one handle):
   - a **pencil** and a **fountain pen** for notes and signatures, and a **mug** that leaves coffee rings (rush it and it spills);
   - **correction fluid** you brush on (type on it while it's wet and the letter smears), a **correction tab** that retypes the mistake in white powder, and a **typewriter eraser** with its steel shield;

@@ -2,6 +2,7 @@
 // the current zoom (click it to go back to 100 %) and "whole page".
 // Ctrl+scroll, pinching and Ctrl+plus/minus do the same thing.
 
+import { MOD, keyHint } from './shortcuts.js';
 import { ZOOM_MIN } from '../render/camera.js';
 
 const STEP = 1.25;
@@ -18,6 +19,9 @@ export class ZoomBar {
     this.value = this.el.querySelector('.zb-value');
     this.outBtn = this.el.querySelector('[data-z=out]');
     this.inBtn = this.el.querySelector('[data-z=in]');
+    this.outBtn.title = `Zoom out (${MOD}+−)`;
+    this.inBtn.title = `Zoom in (${MOD}++)`;
+    this.el.querySelector('[data-z=fit]').title = `Whole page${keyHint('fit')}`;
     this.outBtn.addEventListener('click', () => this.step(-1));
     this.inBtn.addEventListener('click', () => this.step(1));
     this.el.querySelector('[data-z=fit]').addEventListener('click', () => { app.shortcut('fit'); this.refresh(); });

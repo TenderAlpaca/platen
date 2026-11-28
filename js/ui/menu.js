@@ -9,7 +9,8 @@ import { LIGHT_MODES } from '../render/light.js';
 import { paintDesk } from '../render/desk.js';
 import { PageSurface } from '../render/page.js';
 import { importFile } from '../features/import.js';
-import { SHORTCUT_GROUPS, MOD, ALT } from './shortcuts.js';
+import { KEYMAP, SCHEME, MOD, ALT, keyHint, keyOf } from './shortcuts.js';
+import { shortcutRows } from './keyshelp.js';
 
 const PAGES = [
   ['machine', 'Machine'], ['paper', 'Paper and ribbon'], ['look', 'Desk and light'], ['realism', 'Realism'], ['sound', 'Sound'],
@@ -374,8 +375,8 @@ export class Menu {
     return this.makePage('paper',
       types, sizes, spacing,
       el('div', { class: 'stack' },
-        this.action('Feed a new sheet', 'Starts a fresh page', () => { this.close(); app.shortcut('newSheet'); }, `${MOD}+↵`),
-        this.action('Throw this sheet away', 'You can bring it back from the message that appears', () => { this.close(); app.trashSheet(app.state.page); }, `${ALT}+X`)),
+        this.action('Feed a new sheet', 'Starts a fresh page', () => { this.close(); app.shortcut('newSheet'); }, keyOf('newSheet')),
+        this.action('Throw this sheet away', 'You can bring it back from the message that appears', () => { this.close(); app.trashSheet(app.state.page); }, keyOf('trash'))),
       el('h3', { class: 'sub', text: 'Ribbon' }),
       color, halfWrap,
       el('div', { class: 'ctl' }, el('div', { class: 'ctl-label', text: 'Ink left' }), meter, lvl),
@@ -577,8 +578,8 @@ export class Menu {
         el('div', { class: 'curdoc-head' }, this.curTitle, this.button('Rename', () => app.renameDoc(app.doc.id), 'small')),
         this.statsEl),
       el('div', { class: 'stack' },
-        this.action('Replay your typing', 'Watch this document being typed again, with sound', () => { this.close(); app.replay.openPanel(); }, `${ALT}+P`),
-        this.action('New document', 'Starts a fresh stack of paper', () => app.newDocument())),
+        this.action('Replay your typing', 'Watch this document being typed again, with sound', () => { this.close(); app.replay.openPanel(); }, keyOf('replay')),
+        this.action('New document', 'Starts a fresh stack of paper', () => app.newDocument(), keyOf('newDoc'))),
       el('h3', { class: 'sub', text: 'All documents' }),
       this.docList,
       el('h3', { class: 'sub', text: 'Bring text in' }),
@@ -633,7 +634,7 @@ export class Menu {
     const transparent = el('input', { type: 'checkbox' });
     const withCarbon = el('input', { type: 'checkbox', checked: true });
     this.dlButtons = el('div', { class: 'stack' },
-      this.action('PDF', 'Every sheet, ready to print or send', () => ex.run('PDF export', () => ex.pdf({ carbon: withCarbon.checked }))),
+      this.action('PDF', 'Every sheet, ready to print or send', () => ex.run('PDF export', () => ex.pdf({ carbon: withCarbon.checked })), keyOf('pdf')),
       this.action('Image (PNG)', 'Each sheet as a high-resolution picture', () => ex.run('PNG export', () => ex.png({ transparent: transparent.checked, carbon: withCarbon.checked }))),
       this.action('Text file', 'Just the words, as a .txt file', () => ex.run('Text export', () => ex.txt())),
       this.action('Backup', 'A .platen.json file you can open again later, with its full history', () => ex.run('Backup', () => ex.backup())));
@@ -663,12 +664,13 @@ export class Menu {
   // ── keyboard shortcuts ──────────────────────────────────────────────
   buildKeys() {
     const app = this.app;
-    const tables = SHORTCUT_GROUPS.map(([group, rows]) => el('div', { class: 'kgroup' },
+    const tables = KEYMAP.map(([group, rows]) => el('div', { class: 'kgroup' },
       el('h3', { class: 'sub', text: group }),
-      el('table', { class: 'keys' }, el('tbody', {}, rows.map(([keys, label]) => el('tr', {},
-        el('th', { scope: 'row' }, keys.map((k) => el('kbd', { text: k }))), el('td', { text: label })))))));
+      el('table', { class: 'keys' }, el('tbody', {}, shortcutRows(rows).map((r) => el('tr', {},
+        el('th', { scope: 'row' }, r.keys.map((k) => el('kbd', { text: k }))), el('td', { text: r.label })))))));
     return this.makePage('keys',
-      this.switchCtl('Show the shortcut card on the desk', () => app.keysHelp.visible, (v) => app.keysHelp.set(v, true), `${ALT}+K shows or hides it`),
+      el('p', { class: 'ctl-desc keys-scheme', text: SCHEME }),
+      this.switchCtl('Show the shortcut card on the desk', () => app.keysHelp.visible, (v) => app.keysHelp.set(v, true), `${keyHint('keys').slice(2, -1)} shows or hides it`),
       ...tables,
       el('p', { class: 'ctl-desc', text: `Zoom with ${MOD}+scroll or a pinch; drag or scroll to look around the page.` }));
   }

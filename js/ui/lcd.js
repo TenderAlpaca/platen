@@ -93,7 +93,7 @@ export class Lcd {
     this.printTimer = setTimeout(() => { this.printing = 0; this.render(); }, items.length * (this.prof.mechanics.printMs || 80) + 200);
   }
 
-  /** Alt+L: line memory on/off (direct printing). */
+  /** Alt+Shift+L: line memory on/off (direct printing). */
   toggle() {
     if (!this.present) {
       this.app.machine.nope();
