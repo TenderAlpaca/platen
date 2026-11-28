@@ -44,6 +44,7 @@ export class TopBar {
     this.machineName.textContent = machineById(app.state.m).name;
     const n = livePages(app.state).length;
     this.sheetCount.textContent = String(n);
+    app.pagestack?.updateTab(n);
     this.sheetsBtn.setAttribute('aria-label', `Sheets (${n})`);
     this.sheetsBtn.setAttribute('aria-pressed', String(!!app.pagestack.pinned));
     const muted = !!app.audio.mix.muted;

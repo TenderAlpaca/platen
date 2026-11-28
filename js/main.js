@@ -94,7 +94,7 @@ class App {
     this.scheduleSave = debounce(() => this.saveNow(), 1500);
     this.saveCam = debounce(() => this.store.saveIndexExtras({ cam: this.camState() }), 2000);
     this.savePrefs = debounce(() => this.store.savePrefs({
-      mix: this.audio.mix, autoWpm: this.prefs.autoWpm, keysHelp: this.prefs.keysHelp, look: this.prefs.look, looks: this.prefs.looks, stamps: this.prefs.stamps,
+      mix: this.audio.mix, autoWpm: this.prefs.autoWpm, keysHelp: this.prefs.keysHelp, look: this.prefs.look, looks: this.prefs.looks, stamps: this.prefs.stamps, stackSeen: !!this.prefs.stackSeen,
     }), 600);
   }
 
@@ -114,6 +114,7 @@ class App {
     this.audio.setMix({ ...DEFAULT_MIX, ...(prefs.mix || {}) });
     if (prefs.autoWpm) this.prefs.autoWpm = prefs.autoWpm;
     if (typeof prefs.keysHelp === 'boolean') this.prefs.keysHelp = prefs.keysHelp;
+    if (prefs.stackSeen) this.prefs.stackSeen = true;
     if (prefs.look && typeof prefs.look === 'object') {
       const l = prefs.look;
       this.prefs.look = { ...this.prefs.look, ...l, light: { ...DEFAULT_LIGHT, ...(l.light || {}) } };
@@ -440,6 +441,7 @@ class App {
     }
     if (fx.machine) this.onMachineChanged();
     if (fx.mark && fx.page !== this.viewPage) this.pagestack.update();
+    else if (this.pagestack.visible) this.pagestack.scheduleUpdate();
     this.moveCamera(opts);
     this.hud.layout();
     this.hud.updateA11y();
@@ -527,8 +529,13 @@ class App {
   browseSheet(i, carbon) {
     if (this.replay.open) return;
     this.showPage(i, { carbon });
-    this.camera.fit();
     this.pagestack.updateBrowse();
+    // Fit the sheet below the bar that says which one it is, and beside the sheets panel if it's kept open.
+    const bar = $('#browse');
+    const top = bar.hidden ? 32 : bar.getBoundingClientRect().bottom + 14;
+    const ps = this.pagestack;
+    const left = ps.pinned && ps.visible ? ps.el.offsetWidth + 16 : 32;
+    this.camera.fit({ top, left });
     this.pagestack.update();
   }
 
@@ -598,10 +605,15 @@ class App {
     }
   }
 
+  /** After a new sheet: the strip opens for a moment to show where the old one went, then the tab nudges. */
   flashStack() {
-    this.pagestack.show();
+    this.pagestack.show(false, true);
     clearTimeout(this.stackTimer);
-    this.stackTimer = setTimeout(() => { if (!this.pagestack.pinned && !this.pagestack.el.dataset.hover) this.pagestack.hide(); }, 1400);
+    this.stackTimer = setTimeout(() => {
+      if (this.pagestack.pinned || this.pagestack.el.dataset.hover) return;
+      this.pagestack.hide();
+      setTimeout(() => this.pagestack.nudge(), 250);
+    }, 1400);
   }
 
   /** Trash a sheet (default: the one in the machine). Goes through the machine queue so it lands after in-flight strikes. */
@@ -631,7 +643,7 @@ class App {
     const mk = () => ({ t: this.docT(), k: 'sheetDiscard', page, paper: s.paper, size: s.paperSize, ...(to != null ? { to } : {}) });
     const done = () => {
       const evIdx = this.doc.events.length - 1;
-      const msg = to != null ? `Blank sheet trashed — back on sheet ${nTo}` : `Sheet ${n} trashed`;
+      const msg = to != null ? `Blank sheet thrown away. Back on sheet ${nTo}.` : `Sheet ${n} thrown away`;
       this.ui.toast(msg, { action: 'Undo', ms: 8000, onAction: () => this.restoreSheet(page, evIdx) });
       this.flashStack();
     };
@@ -670,7 +682,7 @@ class App {
     if (this.deriv.lastUndoableIndex() === evIdx) this.append({ t: this.docT(), k: 'undo' });
     else this.append({ t: this.docT(), k: 'sheetRestore', page });
     this.audio.feed(260);
-    this.ui.toast(`Sheet restored`, { ms: 2000 });
+    this.ui.toast('Sheet brought back', { ms: 2000 });
     this.pagestack.update();
   }
 

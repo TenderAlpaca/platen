@@ -145,14 +145,16 @@ export class Camera {
     this.app.onZoom?.(this.k);
   }
 
-  fit() {
-    const pad = 64;
-    const z = clamp(Math.min((this.vh - pad) / (this.page.h * BASE_K), (this.vw - pad) / (this.page.w * BASE_K)), ZOOM_MIN, this.maxZoom);
+  /** The whole page on screen. `room` keeps space clear (px) on any side, e.g. under a bar or beside a panel. */
+  fit(room = {}) {
+    const top = room.top ?? 32, bottom = room.bottom ?? 32, left = room.left ?? 32, right = room.right ?? 32;
+    const aw = Math.max(100, this.vw - left - right), ah = Math.max(100, this.vh - top - bottom);
+    const z = clamp(Math.min(ah / (this.page.h * BASE_K), aw / (this.page.w * BASE_K)), ZOOM_MIN, this.maxZoom);
     if (this.fitPrev == null) this.fitPrev = this.zoom;
     this.zoom = z;
     const k = this.k, S = this.strikePoint();
-    this.look.x = this.vleft + this.vw / 2 - (S.x - this.cam.x * k) - (this.page.w / 2) * k;
-    this.look.y = this.vtop + this.vh / 2 - (S.y - this.cam.y * k) - (this.page.h / 2) * k;
+    this.look.x = this.vleft + left + aw / 2 - (S.x - this.cam.x * k) - (this.page.w / 2) * k;
+    this.look.y = this.vtop + top + ah / 2 - (S.y - this.cam.y * k) - (this.page.h / 2) * k;
     delete this.tweens.look;
     this.moving = true;
     this.app.onZoom?.(this.k);
