@@ -72,6 +72,8 @@ export class Input {
     const altOnly = e.altKey && !e.ctrlKey && !e.metaKey;
     const altGr = e.ctrlKey && e.altKey && !e.metaKey;
 
+    // The start screen takes the keys while it's up: nothing types onto the paper behind it.
+    if (app.start?.open) { if (!e.target?.closest?.('#start')) app.start.onKey(e); return; }
     if (k === 'Escape') { e.preventDefault(); app.shortcut('escape', e); return; }
     if (app.ui?.modalOpen) return; // dialogs own the keyboard
     if (altOnly && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); app.shortcut('debug'); return; }

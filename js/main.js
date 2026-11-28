@@ -36,6 +36,7 @@ import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
 import { Speedo } from './ui/speedo.js';
 import { Lessons } from './features/lessons.js';
+import { StartScreen } from './ui/start.js';
 
 const $ = (s) => document.querySelector(s);
 const NON_PRESET_KEYS = ['caret', 'jamWindowMs'];
@@ -67,6 +68,7 @@ class App {
     this.post = new Post(this);
     this.speedo = new Speedo(this);
     this.lessons = new Lessons(this);
+    this.start = new StartScreen(this);
     this.stampTray = new StampTray(this);
     // Stamps drawn before their typeface arrived get redrawn with it.
     onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
@@ -108,6 +110,7 @@ class App {
     this.saveCam = debounce(() => this.store.saveIndexExtras({ cam: this.camState() }), 2000);
     this.savePrefs = debounce(() => this.store.savePrefs({
       mix: this.audio.mix, autoWpm: this.prefs.autoWpm, keysHelp: this.prefs.keysHelp, look: this.prefs.look, looks: this.prefs.looks, stamps: this.prefs.stamps, stackSeen: !!this.prefs.stackSeen,
+      speedo: this.prefs.speedo, lessons: this.prefs.lessons, envelope: this.prefs.envelope, dittoCount: this.prefs.dittoCount, skipStart: !!this.prefs.skipStart,
     }), 600);
   }
 
@@ -137,6 +140,16 @@ class App {
       const st = prefs.stamps;
       this.prefs.stamps = { ...DEFAULT_STAMP_PREFS, ...st, custom: Array.isArray(st.custom) ? st.custom.filter((l) => Array.isArray(l) && l.every((x) => typeof x === 'string')).slice(-6) : [] };
     }
+    // The desk things' own settings: plain objects, checked loosely, kept if they look right.
+    const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    if (obj(prefs.speedo)) this.prefs.speedo = { on: !!prefs.speedo.on, best: Number(prefs.speedo.best) || 0, strokes: Number(prefs.speedo.strokes) || 0,
+      ...(Number.isFinite(prefs.speedo.x) && Number.isFinite(prefs.speedo.y) ? { x: prefs.speedo.x, y: prefs.speedo.y } : {}) };
+    if (obj(prefs.lessons)) this.prefs.lessons = { limit: [0, 60, 180, 300].includes(prefs.lessons.limit) ? prefs.lessons.limit : 0,
+      best: obj(prefs.lessons.best) ? prefs.lessons.best : {}, doc: typeof prefs.lessons.doc === 'string' ? prefs.lessons.doc : null,
+      back: typeof prefs.lessons.back === 'string' ? prefs.lessons.back : null, log: Array.isArray(prefs.lessons.log) ? prefs.lessons.log.slice(-200) : [] };
+    if (obj(prefs.envelope)) this.prefs.envelope = { to: String(prefs.envelope.to || ''), from: String(prefs.envelope.from || ''), town: String(prefs.envelope.town || '') };
+    if (Number.isFinite(prefs.dittoCount)) this.prefs.dittoCount = prefs.dittoCount;
+    this.prefs.skipStart = !!prefs.skipStart;
     this.keysHelp.init();
     this.speedo.init();
     // Which document: #doc-<id>, then the last one open, then the newest, else a new one.
@@ -158,7 +171,9 @@ class App {
     const pend = this.pending; this.pending = [];
     for (const it of pend) this.onIntent(it);
     if (document.fonts) document.fonts.addEventListener('loadingdone', () => this.onLateFonts());
-    if (!this.doc.events.some((e) => e.k === 'strike')) {
+    // The start screen, unless you'd rather go straight to your writing.
+    if (!this.prefs.skipStart) this.start.show();
+    else if (!this.doc.events.some((e) => e.k === 'strike')) {
       const keyboard = matchMedia('(hover: hover) and (pointer: fine)').matches;
       this.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper to start typing.', 'welcome', 5000);
     }

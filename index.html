@@ -507,6 +507,31 @@ body.replaying #holder,body.menu-open #holder{display:none}
 .lr-stats dd{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
 .lr-v{font:600 var(--fs-b)/1.4 var(--sans);font-variant-numeric:tabular-nums}
 .lr-note{font-size:var(--fs-s);color:var(--ink-2)}
+/* the start screen: a card on the desk with the choices typed on it */
+#start{position:fixed;inset:0;z-index:45;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:16px;
+  background:radial-gradient(ellipse at 50% 46%,rgba(22,16,11,.3),rgba(8,6,4,.8));opacity:0;transition:opacity .35s}
+#start[hidden]{display:none}
+#start.in{opacity:1}
+.start-card{position:relative;flex:none;border-radius:2px;transform:translateY(26px) rotate(-.7deg);transition:transform .5s cubic-bezier(.2,.8,.2,1);
+  box-shadow:0 20px 50px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.35)}
+#start.in .start-card{transform:translateY(0) rotate(-.7deg)}
+#start.leaving{opacity:0;pointer-events:none;transition:opacity .3s .08s}
+#start.leaving .start-card{transform:translateY(-115vh) rotate(-2.5deg);transition:transform .34s cubic-bezier(.5,0,.75,0)}
+.start-card-paper{display:block;border-radius:2px}
+.start-choices{position:absolute;inset:0}
+.start-choice{position:absolute;padding:0;border:0;border-radius:4px;background:transparent;cursor:pointer}
+/* The choice you're on: a soft band, with the steel rule under it. (That's the focus mark too.) */
+.start-choice.sel{background:rgba(226,177,60,.15)}
+.start-choice:focus-visible{outline:none}
+.start-rule{position:absolute;left:6%;right:6%;top:0;height:5px;border-radius:2px;pointer-events:none;
+  background:linear-gradient(#e6e7e9,#9a9ea4 60%,#6f7379);box-shadow:0 2px 3px rgba(0,0,0,.35);transition:transform .25s cubic-bezier(.3,.7,.2,1)}
+.start-foot{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px 24px;color:var(--ink-2);font:400 var(--fs-m)/1.3 var(--sans)}
+.start-machine{display:flex;align-items:center;gap:8px}
+.start-machine select{min-height:36px;padding:0 12px;border:1px solid var(--glass-edge);border-radius:var(--r-pill);background:var(--glass-chip-hi);color:var(--ink);font:700 var(--fs-m)/1 var(--typed)}
+.start-skip{display:flex;align-items:center;gap:8px;cursor:pointer}
+.start-skip input{width:16px;height:16px;margin:0;accent-color:var(--ribbon)}
+body.start-open #topbar,body.start-open #rail,body.start-open #stack-tab,body.start-open #zoombar,body.start-open #kh-btn,body.start-open #keyshelp,
+body.start-open #speedo,body.start-open #holder,body.start-open #hint{opacity:0;pointer-events:none;transition:opacity .3s}
 /* the loupe: a round lens that follows the pointer */
 #loupe{position:fixed;left:0;top:0;z-index:6;border-radius:50%;pointer-events:none;
   box-shadow:0 0 0 5px #2b2621,0 0 0 6px rgba(255,244,228,.25),0 14px 34px rgba(0,0,0,.55)}
