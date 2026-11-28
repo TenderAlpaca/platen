@@ -16,9 +16,9 @@ if (Math.round(one.net) !== Math.round(one.gross - 10)) fail('net should be ten 
 if (score(wordsOf('No. l947'), wordsOf('No. 1947'), { ms: 60000 }).errors !== 0) fail('l for 1 is allowed');
 if (score(wordsOf('arrive friday stop'), wordsOf('ARRIVE FRIDAY STOP'), { ms: 60000, caseless: true }).errors !== 0) fail('telegrams ignore case');
 if (grade({ typed: 10, accuracy: 0.8, net: 10 }) !== 'SEE ME') fail('grade');
-// Every piece fits a line at ten to the inch and types on any machine.
-for (const t of [...LETTERS.map((l) => l.text), ...DRAFTS.map((d) => parseDraft(d.text).target), ...TELEGRAMS.map((t) => t.text)]) {
-  if (/[^\x20-\x7e\n]/.test(t)) fail('a piece has characters a typewriter lacks');
-  for (const line of t.split('\n')) if (line.length > 56) fail(`line too long: ${line}`);
-}
+// Every piece types on any machine; letters and drafts keep their lines within a line at ten to the inch.
+// (Telegrams come off the tape as one run of words: you return wherever the bell says.)
+const laid = [...LETTERS.map((l) => l.text), ...DRAFTS.map((d) => parseDraft(d.text).target)];
+for (const t of [...laid, ...TELEGRAMS.map((x) => x.text)]) if (/[^\x20-\x7e\n]/.test(t)) fail('a piece has characters a typewriter lacks');
+for (const t of laid) for (const line of t.split('\n')) if (line.length > 56) fail(`line too long: ${line}`);
 console.log('lessons', process.exitCode ? 'FAILED' : 'ok');
