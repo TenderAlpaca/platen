@@ -1,0 +1,26 @@
+{
+  "name": "platen",
+  "private": true,
+  "type": "module",
+  "description": "A typewriter in the browser",
+  "scripts": {
+    "serve": "node tests/browser/serve.mjs",
+    "test": "npm run test:unit && npm run test:browser",
+    "test:unit": "node tests/unit.mjs",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@fontsource/caveat": "^5.0.0",
+    "@fontsource/courier-prime": "^5.0.0",
+    "@fontsource/cutive-mono": "^5.0.0",
+    "@fontsource/ibm-plex-mono": "^5.0.0",
+    "@fontsource/ibm-plex-sans": "^5.0.0",
+    "@fontsource/ibm-plex-serif": "^5.0.0",
+    "@fontsource/lekton": "^5.0.0",
+    "@fontsource/oswald": "^5.0.0",
+    "@fontsource/pt-mono": "^5.0.0",
+    "@fontsource/special-elite": "^5.0.0",
+    "@fontsource/xanh-mono": "^5.0.0",
+    "@playwright/test": "1.63.0"
+  }
+}

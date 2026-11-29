@@ -181,6 +181,7 @@ class App {
     const pend = this.pending; this.pending = [];
     for (const it of pend) this.onIntent(it);
     if (document.fonts) document.fonts.addEventListener('loadingdone', () => this.onLateFonts());
+    setTimeout(() => this.archive.pruneEmpty(), 1500);
     // The start screen, unless you'd rather go straight to your writing.
     if (!this.prefs.skipStart) this.start.show();
     else if (!this.doc.events.some((e) => e.k === 'strike')) {
@@ -299,7 +300,8 @@ class App {
     this.autotype.stop();
     this.machine.reset();
     this.lcd?.clear();
-    if (this.doc && this.doc.id !== 'loading' && this.doc.id !== doc.id) await this.saveNow(true);
+    // Leaving a document: an untouched one is cleared away, anything else is saved with a fresh picture.
+    if (this.doc && this.doc.id !== 'loading' && this.doc.id !== doc.id && !(await this.archive.leaving(this.doc))) await this.saveNow(true);
     this.lessons?.onDoc(doc.id);
     this.doc = doc;
     this.deriv = new Derivation(doc);
@@ -446,6 +448,9 @@ class App {
     const S = this.state;
     if (fx.k === 'undo') {
       if (fx.noop) return;
+      // Ctrl+Z on a throw brings the sheet back out of the bin; on a fish-out, puts it back in.
+      if (fx.removed?.k === 'sheetDiscard') this.archive.sheetRestored(fx.removed.page);
+      else if (fx.removed?.k === 'sheetRestore') this.archive.sheetBinned(fx.removed.page);
       if (fx.pageChanged || !S.pages[this.viewPage] || this.viewPage !== S.page) this.showPage(S.page);
       else {
         this.surface.rebind(S.pages[this.viewPage]);
@@ -497,6 +502,13 @@ class App {
     this.gauge?.update();
     this.props?.refreshLoupe();
     this.toolrail?.sync();
+  }
+
+  /** The open document's log was rewritten (the bin emptied): derive it afresh and redraw everything. */
+  rederive() {
+    this.deriv = new Derivation(this.doc);
+    this.batchBegin();
+    this.batchEnd();
   }
 
   batchBegin() { this.batch++; }

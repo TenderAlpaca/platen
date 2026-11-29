@@ -20,6 +20,10 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
   - a **speed gauge** that stands on the desk like a 1930s dial: the needle and the figures show your words a minute as you type, a red telltale keeps your best, and an odometer counts the words;
   - **typing assignments** on a copy holder beside the paper: letters to copy, rough drafts with pen corrections, and telegrams off the tape. The clock starts with your first key, and the work is marked the old contest way (ten words off for every error) and stamped with a grade.
 - **Things on the desk** (optional): the mug, pencil and pen can also sit beside the paper. A fresh ribbon gives you inky fingers.
+- **Your files** (the Files button, or Ctrl+O): the desk, a **filing cabinet** of folders with typed tabs, a **shelf** of binders and the books they become, a **letter tray** of sealed envelopes, and a **bin**. Anything can be read through without putting it in the machine.
+  - The paper remembers what happens to it: sealing an envelope folds the letter in three, the bin crumples it, a binder punches it. Fish a sheet out of the bin and it comes back crumpled; the **iron** on the tool rail flattens it a little more with each pass, never all the way. Type struck across a crease breaks up.
+  - A binder can come out for more typing and go back; **bound as a book** it gets a cloth cover, its pages turn, and it saves as a booklet PDF ready to fold.
+  - Emptying the bin deletes for good, thrown-away sheets included: everything typed on them is wiped from their document's history.
 - **Replay** of a whole document keystroke by keystroke, and **export** to PDF, PNG, plain text or a backup file.
 - **Paste to type:** Ctrl+V (⌘V on a Mac) types out pasted text at a set speed.
 
@@ -33,6 +37,18 @@ python3 -m http.server 8000
 ```
 
 `npx serve` or any other static file server works too.
+
+## Tests
+
+```sh
+npm install                          # once: the test runner and the fonts it serves locally
+npx playwright install chromium      # once: the browser the tests drive
+npm test                             # everything
+npm run test:unit                    # just the model tests (plain Node, quick)
+npm run test:browser                 # just the browser tests
+```
+
+The model tests (`tests/*.test.mjs`) check the event log, the reducer and the marking of typing assignments. The browser tests (`tests/browser/*.spec.js`) use Playwright to drive the real app: typing and reloading, the start card, the desk tools, the paper (folds, crumples, the iron, the punch), the bin, your files, the copy holder, typing class, replay, and a phone-sized screen. Any error thrown in the page fails a test. GitHub Actions runs both on every push and pull request.
 
 ## Publishing on GitHub Pages
 
@@ -65,18 +81,9 @@ js/render/             page, ink, paper, desk, lighting, camera, hammer, desk ma
 js/features/           replay, export, import, paste-to-type, desk tools, ditto copies and envelopes
 js/ui/                 menu, top bar, tool rail, line gauge, zoom bar, stamp tray, dialogs, hints, shortcuts card
 js/vendor/             jsPDF 2.5.1 (MIT licence) for PDF export
-tests/                 model tests for Node
-```
-
-## Tests
-
-The model tests run in Node 18 or later:
-
-```sh
-node tests/model.test.mjs
-node tests/machines.test.mjs
+tests/                 model tests (Node) and browser tests (tests/browser, Playwright)
 ```
 
 ## Fonts
 
-Typefaces are loaded from Google Fonts: Special Elite, Courier Prime, Cutive Mono, IBM Plex Mono, IBM Plex Sans, IBM Plex Serif, Lekton, Oswald (the stamps), PT Mono and Xanh Mono. All of them are under the SIL Open Font Licence.
+Typefaces are loaded from Google Fonts: Special Elite, Courier Prime, Cutive Mono, IBM Plex Mono, IBM Plex Sans, IBM Plex Serif, Lekton, Oswald (the stamps), Caveat (pen corrections on the drafts), PT Mono and Xanh Mono. The browser tests serve the same fonts from the @fontsource packages instead. All of them are under the SIL Open Font Licence.

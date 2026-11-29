@@ -116,3 +116,34 @@ console.log('full rebuild equal', docText(D3.state) === docText(S()), D3.state.x
   if (sig(R3.state) !== sig(st())) fail('paper roundtrip differs');
   console.log('paper', process.exitCode ? 'FAILED' : 'ok');
 }
+// ── emptying the bin wipes a thrown-away sheet for good ──
+{
+  const fail = (m) => { console.log('FAIL', m); process.exitCode = 1; };
+  const { purgeSheets } = await import('../js/model.js');
+  const doc4 = createDoc({ id: 'wipe', title: 'wipe', machine: 'olivetti', seed: 11 });
+  const W = new Derivation(doc4);
+  let tt = 10;
+  const type = (s) => { for (const ch of s) W.append(ch === ' ' ? { t: tt++, k: 'space' } : { t: tt++, k: 'strike', ch, m: 'olivetti', ribbon: 'black', p: 1, seed: tt }); };
+  type('Keep');
+  W.append({ t: tt++, k: 'sheetNew', paper: 'bond', size: 'A4' });
+  type('Secret PIN');
+  W.append({ t: tt++, k: 'stamp', st: 'plain', lines: ['MY NAME'], c: 'red', x: 100, y: 100, a: 0, sz: 1, seed: 3 });
+  W.append({ t: tt++, k: 'draw', tool: 'pencil', pts: [10, 10, 40, 40] });
+  W.append({ t: tt++, k: 'strike', ch: 'Z', m: 'olivetti', ribbon: 'black', p: 1, seed: 1 });
+  W.append({ t: tt++, k: 'undo' }); // an undone letter still sits in the log
+  W.append({ t: tt++, k: 'sheetDiscard', page: 1, paper: 'bond', size: 'A4' });
+  type('After');
+  const inkBefore = W.state.ink.olivetti, xBefore = W.state.x;
+  const n = purgeSheets(doc4, [1]);
+  const R = new Derivation(doc4);
+  const all = doc4.events.map((e) => e.ch || (e.lines || []).join('')).join('');
+  if (/[SecrtPINZ]|MY NAME/.test(all.replace(/Keep|After/g, ''))) fail(`content left in the log: ${JSON.stringify(all)}`);
+  if (R.state.pages[1].marks.some((m) => m.k !== 's' && m.k !== 'cm') || R.state.pages[1].marks.some((m) => m.ch && m.ch.trim())) fail('wiped sheet still has marks');
+  if (!/Keep/.test(docText(R.state)) || !/After/.test(docText(R.state))) fail(`other sheets lost: ${JSON.stringify(docText(R.state))}`);
+  if (R.state.ink.olivetti !== inkBefore || R.state.x !== xBefore) fail('the ribbon or carriage changed');
+  if (!(n >= 12)) fail(`changed only ${n} events`);
+  // It survives storage.
+  const rt4 = doc4.events.map((e) => decodeEvent(JSON.parse(JSON.stringify(encodeEvent(e)))));
+  if (docText(new Derivation({ ...doc4, events: rt4 }).state) !== docText(R.state)) fail('wiped roundtrip differs');
+  console.log('wipe', process.exitCode ? 'FAILED' : 'ok');
+}

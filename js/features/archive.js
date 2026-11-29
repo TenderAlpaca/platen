@@ -4,7 +4,7 @@
 // sealing folds the letter in three, the bin crumples it, the binder punches it.
 
 import { randomSeed } from '../util.js';
-import { livePages } from '../model.js';
+import { livePages, purgeSheets, Derivation } from '../model.js';
 
 export const PLACE_NAMES = {
   desk: 'On the desk', cabinet: 'Filing cabinet', shelf: 'Shelf', tray: 'Letter tray', bin: 'Bin',
@@ -38,9 +38,13 @@ export class Archive {
   /** Every document (not on its way to deletion), the open one with its live details. */
   all() {
     const app = this.app;
-    return this.store.listDocs()
-      .filter((d) => !app.pendingDeletes?.has(d.id))
+    const docs = this.store.listDocs().filter((d) => !app.pendingDeletes?.has(d.id))
       .map((d) => (d.id === app.doc.id ? { ...d, title: app.doc.title, archive: app.doc.archive || null, open: true } : d));
+    // The open document counts even before its first save (a brand-new one isn't in the index yet).
+    if (app.doc && app.doc.id !== 'loading' && !docs.some((d) => d.id === app.doc.id)) {
+      docs.unshift({ id: app.doc.id, title: app.doc.title, created: app.doc.created, updated: app.doc.updated, pages: 1, words: 0, archive: app.doc.archive || null, open: true });
+    }
+    return docs;
   }
 
   in(place) { return this.all().filter((d) => placeOf(d) === place); }
@@ -50,7 +54,7 @@ export class Archive {
     const out = [];
     for (const d of this.all()) {
       if (placeOf(d) === 'bin') continue;
-      for (const b of d.archive?.binned || []) out.push({ doc: d, page: b.page, t: b.t });
+      for (const page of this.binnedOf(d)) out.push({ doc: d, page, t: d.archive?.binned?.find((b) => b.page === page)?.t || 0 });
     }
     return out.sort((a, b) => b.t - a.t);
   }
@@ -84,6 +88,35 @@ export class Archive {
     const a = d.archive || {};
     d.archive = { ...a, ...extra, place, at: Date.now() };
     if (a.place && a.place !== place) d.archive.from = a.place;
+  }
+
+  /**
+   * A document nothing was ever done in (just the blank sheet it started with, its name never
+   * changed, still on the desk) isn't worth keeping once you've moved on from it.
+   */
+  static untouched(d, meta) {
+    const n = meta ? meta.eventCount : d.events?.length;
+    const base = (meta ? meta.base : d.base) || 3;
+    return n != null && n <= base && /^Untitled — /.test(d.title || '') && placeOf(d) === 'desk';
+  }
+
+  /** Leaving a document: if it was never used, it goes (quietly, nothing to throw away). */
+  async leaving(doc) {
+    if (!doc || doc.id === 'loading' || !Archive.untouched(doc)) return false;
+    if (!this.store.index.docs[doc.id]) return true;
+    await this.store.deleteDoc(doc.id);
+    return true;
+  }
+
+  /** On load: clear out empty documents left over from before. */
+  async pruneEmpty() {
+    const app = this.app;
+    for (const d of this.store.listDocs()) {
+      if (d.id === app.doc.id || d.words || (d.pages || 1) > 1 || !/^Untitled — /.test(d.title || '') || placeOf(d) !== 'desk') continue;
+      const meta = await this.store.getMeta(d.id);
+      if (meta && Archive.untouched({ ...d, title: meta.title, archive: meta.archive }, meta)) await this.store.deleteDoc(d.id);
+    }
+    this.changed();
   }
 
   /** The open document has gone somewhere: an empty document goes in the machine instead. */
@@ -164,13 +197,21 @@ export class Archive {
     if (id === app.doc.id) { app.performTrash(page, { silent: true }); return; }
     await this.edit(id, (d) => {
       const s = d.settings || {};
+      const S = new Derivation(d).state;
+      const others = livePages(S).filter((p) => p.i !== page);
+      const ev = { k: 'sheetDiscard', page, paper: s.paper || 'bond', size: s.paperSize || 'A4' };
+      // Put away, it isn't in a machine: no fresh sheet is fed, the carriage just goes back to another sheet.
+      if (page === S.page && others.length) ev.to = (others.filter((p) => p.i < page).pop() || others[0]).i;
       this.paper(d, false, { k: 'crumple', page, seed: randomSeed() });
-      this.paper(d, false, { k: 'sheetDiscard', page, paper: s.paper || 'bond', size: s.paperSize || 'A4' });
+      this.paper(d, false, ev);
       const a = d.archive || { place: 'desk', at: 0 };
       d.archive = { ...a, binned: [...(a.binned || []).filter((b) => b.page !== page), { page, t: Date.now() }] };
     });
     this.changed();
   }
+
+  /** A document's sheets in the bin: the open one is checked against its sheets, so one that's back out never shows. */
+  binnedOf(d) { return d.id === this.app.doc.id ? this.binnedPages() : (d.archive?.binned || []).map((b) => b.page); }
 
   /** Thrown-away sheets of the open document that are still in the bin. */
   binnedPages() {
@@ -208,9 +249,17 @@ export class Archive {
       if (d.id === app.doc.id) await this.clearDesk();
       await this.store.deleteDoc(d.id);
     }
+    // Thrown-away sheets: everything that was put on them is wiped from the document's history too,
+    // and every stored chunk is written again (the old ones still hold the words).
     for (const d of this.all()) {
-      if (!d.archive?.binned?.length) continue;
-      await this.edit(d.id, (doc) => { doc.archive = { ...doc.archive, binned: [] }; });
+      const pages = this.binnedOf(d);
+      if (!pages.length && !d.archive?.binned?.length) continue;
+      await this.edit(d.id, (doc, open) => {
+        purgeSheets(doc, pages);
+        doc.archive = { ...(doc.archive || { place: 'desk', at: 0 }), binned: [] };
+        doc._saved = 0;
+        if (open) app.rederive();
+      });
     }
     app.pagestack?.update();
     this.changed();

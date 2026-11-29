@@ -210,6 +210,11 @@ export class Replay {
       case 'correct': app.append(e, { replay: true }); if (!quiet) (e.mode === 'liftoff' ? app.audio.liftoff(m, 3) : app.audio.fluid()); return;
       case 'fluid': app.append(e, { replay: true }); if (!quiet) app.audio.fluid(); return;
       case 'ctab': app.append(e, { replay: true }); if (!quiet) app.audio.lever(); return;
+      // What happened to the paper, heard as it happens (a throw already makes the crumpling sound).
+      case 'crumple': app.append(e, { replay: true }); return;
+      case 'iron': app.append(e, { replay: true }); if (!quiet) app.audio.hiss(700); return;
+      case 'punch': app.append(e, { replay: true }); if (!quiet) app.audio.punch(); return;
+      case 'fold': app.append(e, { replay: true }); if (!quiet) app.audio.slip(200); return;
       case 'sheetDiscard': {
         if (!quiet) { app.audio.crumple(); if (e.page === S.page) app.audio.feed(400); }
         app.append(e, { replay: true });

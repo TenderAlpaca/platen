@@ -834,6 +834,34 @@ function sameMark(a, b) {
   return a.k === b.k && a.seed === b.seed && a.x === b.x && a.y === b.y && (a.ch || '') === (b.ch || '');
 }
 
+/**
+ * Wipe what was put on some sheets, for good. Every letter struck on them is blanked, and every
+ * stamp, drawing, stain, redaction or correction made on them is emptied, in place: the log keeps
+ * its shape (so undo still lines up and the carriage and ribbon behave exactly as they did) but
+ * none of their content survives. The sheets stay thrown away. Returns how many events changed.
+ */
+export function purgeSheets(doc, pages) {
+  const gone = new Set(pages);
+  if (!gone.size) return 0;
+  // Replay the log to see which sheet each event landed on.
+  const D = new Derivation({ ...doc, events: [] });
+  let n = 0;
+  for (const ev of doc.events) {
+    const landed = D.state.page;
+    D.append(ev);
+    if (!gone.has(landed)) continue;
+    switch (ev.k) {
+      case 'strike': if (ev.ch !== ' ') { ev.ch = ' '; n++; } break;
+      case 'stamp': ev.st = 'wiped'; ev.lines = []; n++; break;
+      case 'draw': ev.pts = []; n++; break;
+      case 'stain': ev.r = 0; n++; break;
+      case 'redact': case 'fluid': case 'erase': ev.r = []; n++; break;
+      default: break;
+    }
+  }
+  return n;
+}
+
 /** Build a derivation for a prefix of the raw event log (used by replay seeking). */
 export function derivePrefix(doc, n) {
   const sub = { ...doc, events: doc.events.slice(0, n) };

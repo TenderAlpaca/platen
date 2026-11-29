@@ -5,7 +5,7 @@
 // where you act on it.
 
 import { el, fmtDateTime, hash32, mulberry32, makeCanvas, clamp } from '../util.js';
-import { Derivation, livePages, isPunched } from '../model.js';
+import { Derivation, livePages, isPunched, pageText } from '../model.js';
 import { PageSurface } from '../render/page.js';
 import { holeCircles } from '../render/fold.js';
 import { placeOf, PLACE_NAMES, COVERS, BINDERS } from '../features/archive.js';
@@ -212,12 +212,25 @@ export class Files {
     return [el('div', { class: 'tray' }, ...docs.map((d) => {
       const env = d.archive?.env || {};
       const fig = el('span', { class: 'env-face' });
-      requestAnimationFrame(() => fig.append(this.envelopeCanvas(d)));
+      this.later(() => { if (fig.isConnected) fig.append(this.envelopeCanvas(d)); });
       const b = el('button', { class: 'tray-env', type: 'button', 'data-id': d.id, 'aria-label': `Letter “${d.title}”${env.to ? `, to ${env.to.split('\n')[0]}` : ''}`, onclick: () => this.reader.open(d) },
         fig, el('span', { class: 'env-cap' }, el('span', { class: 'ls-title', text: d.title || 'Untitled' }), el('span', { class: 'ls-meta', text: `Sealed ${dayText(env.t)}` })));
       b.style.setProperty('--tilt', `${((rng() - 0.5) * 3).toFixed(2)}deg`);
       return b;
     }))];
+  }
+
+  /** Work spread over frames, a couple of items each, so a full tray doesn't stall the first paint. */
+  later(fn) {
+    (this.queue ||= []).push(fn);
+    if (this.queued) return;
+    this.queued = true;
+    const run = () => {
+      const t0 = performance.now();
+      while (this.queue.length && performance.now() - t0 < 10) this.queue.shift()();
+      if (this.queue.length) requestAnimationFrame(run); else this.queued = false;
+    };
+    requestAnimationFrame(run);
   }
 
   envelopeCanvas(d) {
@@ -249,7 +262,13 @@ export class Files {
 
   ball(key, size, title, meta, onclick) {
     const px = Math.round(78 * size);
-    const c = paperBall(hash32(key), px * Math.min(2, devicePixelRatio || 1));
+    const dev = Math.round(px * Math.min(2, devicePixelRatio || 1));
+    this.balls ||= new Map();
+    const ck = `${key}|${dev}`;
+    if (!this.balls.has(ck)) this.balls.set(ck, paperBall(hash32(key), dev));
+    const src = this.balls.get(ck);
+    const c = makeCanvas(src.width, src.height);
+    c.getContext('2d').drawImage(src, 0, 0);
     c.style.width = c.style.height = `${px}px`;
     return el('button', { class: 'ball', type: 'button', 'data-id': key, 'aria-label': `Read “${title}”`, onclick }, c,
       el('span', { class: 'ls-title', text: title }), el('span', { class: 'ls-meta', text: meta }));
@@ -415,10 +434,16 @@ class Reader {
       this.stage,
       el('div', { class: 'rd-foot' }, this.prevBtn, this.countEl, this.nextBtn));
     files.root.append(this.root);
-    this.root.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); this.go(1); }
-      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); this.go(-1); }
-    });
+    // Arrows turn the pages whenever the reader is up, wherever focus has landed (a closed dialog
+    // can leave it anywhere), unless a dialog or a text field has it.
+    document.addEventListener('keydown', (e) => {
+      if (!this.isOpen || app.dialogs.open || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '')) return;
+      const d = e.key === 'ArrowRight' || e.key === 'PageDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'PageUp' ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.go(d);
+    }, true);
     addEventListener('resize', () => { if (this.isOpen) this.layout(); });
   }
 
@@ -551,6 +576,7 @@ class Reader {
     const p = PageSurface.renderFull(this.app.ink, pg, k * dpr, { bound: this.book }).then((c) => {
       c.style.width = `${pg.w * k}px`; c.style.height = `${pg.h * k}px`;
       c.className = 'rd-canvas';
+      c.setAttribute('aria-hidden', 'true');
       return c;
     });
     this.cache.set(key, p);
@@ -562,6 +588,11 @@ class Reader {
     const box = el('div', { class: `rd-page${side ? ` ${side}` : ''}` });
     if (!pg) { box.classList.add('blank'); return box; }
     box.style.width = `${pg.w * k}px`; box.style.height = `${pg.h * k}px`;
+    // The picture is for the eyes; the words are there as words for a screen reader.
+    const words = String(pageText(pg) || '').replace(/[ \t]+$/gm, '').replace(/^\n+|\n+$/g, '');
+    box.setAttribute('role', 'document');
+    box.setAttribute('aria-label', `Sheet ${i + 1}`);
+    box.append(el('pre', { class: 'sr-only', text: words || 'This sheet is blank.' }));
     // Punched sheets let the desk show through: a dark board behind them, not a hole to nowhere.
     box.classList.toggle('holed', isPunched(pg) && !this.book);
     this.pageCanvas(i, k).then((c) => { if (c && this.isOpen) box.append(c.cloneNode ? cloneCanvas(c) : c); });
