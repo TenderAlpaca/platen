@@ -97,7 +97,9 @@ export class Speedo {
     svg('rect', { x: ox, y: oy, width: ow, height: oh, rx: 1.5, fill: 'url(#sp-glass)', opacity: 0.5 }, s);
     svg('text', { x: 100, y: oy + oh + 9, 'text-anchor': 'middle', class: 'sp-label' }, s).textContent = 'WORDS TYPED';
     // The best so far, in the telltale's red.
-    this.bestFig = svg('text', { x: 100, y: oy + oh + 19, 'text-anchor': 'middle', class: 'sp-best' }, s);
+    this.bestFig = svg('text', { x: 100, y: oy + oh + 25, 'text-anchor': 'middle', class: 'sp-best' }, s);
+    svg('tspan', { class: 'sp-best-k' }, this.bestFig).textContent = 'BEST';
+    this.bestNum = svg('tspan', { class: 'sp-best-n', dx: 3 }, this.bestFig);
     // Needles: the red telltale under the black one.
     this.tell = svg('g', {}, s);
     svg('path', { d: 'M99.3 104 L99.6 30 L100.4 30 L100.7 104 Z', fill: '#c0301c' }, this.tell);
@@ -257,8 +259,8 @@ export class Speedo {
     }
     const fig = String(Math.max(0, Math.round(this.x)));
     if (this.figure.textContent !== fig) this.figure.textContent = fig;
-    const best = this.best >= 1 ? `BEST ${Math.round(this.best)}` : '';
-    if (this.bestFig.textContent !== best) this.bestFig.textContent = best;
+    const best = this.best >= 1 ? String(Math.round(this.best)) : '';
+    if (this.bestNum.textContent !== best) { this.bestNum.textContent = best; this.bestFig.style.visibility = best ? '' : 'hidden'; }
     this.readout.textContent = `${Math.round(this.x)} words a minute, best ${Math.round(this.best)}, ${words} words typed`;
     this.el.setAttribute('aria-label', `Speed gauge: ${Math.round(this.wpm())} words a minute, best ${Math.round(this.best)}`);
   }
