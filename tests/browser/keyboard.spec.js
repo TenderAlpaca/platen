@@ -51,11 +51,18 @@ test('a phone keyboard’s autocorrect doesn’t overstrike what was typed', asy
   await open(page, { click: false });
   await page.locator('#kb-btn').tap();
   await page.keyboard.insertText('Dear');
-  await js(page, () => {
+  await idle(page);
+  // As a phone keyboard sends it: a letter at a time, a typist's pace apart (all at once would
+  // jam the machine, as it should).
+  await js(page, async () => {
     const t = document.querySelector('#trap');
+    const pause = () => new Promise((r) => setTimeout(r, 160));
     const C = (type, data) => t.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
     t.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: ' ', bubbles: true, cancelable: true }));
-    C('compositionstart', ''); for (const d of ['t', 'te', 'teh', 'the']) C('compositionupdate', d); C('compositionend', 'the');
+    await pause();
+    C('compositionstart', '');
+    for (const d of ['t', 'te', 'teh']) { C('compositionupdate', d); await pause(); }
+    C('compositionupdate', 'the'); C('compositionend', 'the'); // autocorrect, all at once
     t.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertReplacementText', data: 'Deer', bubbles: true, cancelable: true }));
   });
   await idle(page);
