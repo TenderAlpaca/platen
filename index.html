@@ -934,8 +934,11 @@ body.touch.kb-up #kb-btn,body.touch.kb-up #kb-undo{display:none}
 body.start-open #kb-undo,body.files-open #kb-undo,body.menu-open #kb-undo,body.replaying #kb-undo{display:none}
 /* A finger working with a tool: what floats over the paper fades so you can see the spot. */
 body.aiming #railcard,body.aiming #brushcard,body.aiming #hint,body.aiming #rail.open{opacity:0;pointer-events:none;transition:opacity .15s}
-body.touch.kb-up #kb-bar{display:flex;align-items:center;gap:2px;position:fixed;left:0;right:0;bottom:var(--kb-bottom,0px);z-index:17;height:48px;padding:0 max(6px,env(safe-area-inset-left));
-  background:linear-gradient(180deg,#2c251f,#211b16);border-top:1px solid var(--glass-edge);box-shadow:0 -6px 18px rgba(0,0,0,.35);overflow:hidden}
+/* iOS draws its own see-through bars (the address pill, the form arrows) between the page and the
+   keyboard, over the page: the bar's dark carries on down behind them, so the paper doesn't show through. */
+body.touch.kb-up #kb-bar{display:flex;align-items:center;gap:2px;position:fixed;left:0;right:0;bottom:0;z-index:17;box-sizing:border-box;
+  height:calc(48px + var(--kb-bottom,0px));padding:0 max(6px,env(safe-area-inset-left)) var(--kb-bottom,0px);
+  background:linear-gradient(180deg,#2c251f,#211b16 48px);border-top:1px solid var(--glass-edge);box-shadow:0 -6px 18px rgba(0,0,0,.35);overflow:hidden}
 .kb-key{flex:1 1 0;max-width:52px;min-width:0;display:grid;grid-auto-flow:column;place-items:center;justify-content:center;gap:4px;height:40px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--ink);
   font:600 12.5px/1 var(--sans);touch-action:manipulation;-webkit-user-select:none;user-select:none}
 .kb-key svg{width:21px;height:21px}
