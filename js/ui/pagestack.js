@@ -219,11 +219,11 @@ export class PageStack {
 
   /** The thrown-away pile: shut, with a count; open, each sheet can be brought back. */
   renderTrash(S, replay) {
-    const gone = S.pages.map((pg, i) => ({ pg, i })).filter(({ i }) => S.discarded?.[i] && S.pages[i].marks.length);
+    const gone = this.app.archive ? this.app.archive.binnedPages().map((i) => ({ pg: S.pages[i], i })) : [];
     this.trash.hidden = replay || !gone.length;
     if (this.trash.hidden) return;
     this.trashToggle.setAttribute('aria-expanded', String(this.trashOpen));
-    this.trashLabel.textContent = `Thrown away (${gone.length})`;
+    this.trashLabel.textContent = `In the bin (${gone.length})`;
     this.trashList.hidden = !this.trashOpen;
     if (!this.trashOpen) return;
     this.trashList.replaceChildren(...gone.map(({ pg, i }) => {
@@ -231,7 +231,7 @@ export class PageStack {
       return el('div', { class: 'trashrow', role: 'listitem' },
         el('span', { class: 'sheetthumb small' }, this.thumb(pg, i, 34)),
         el('span', { class: 'sheetline', text: sum.line || 'Nothing typed' }),
-        el('button', { class: 'trashback', type: 'button', 'aria-label': `Bring back the sheet that starts “${sum.line}”`, onclick: () => this.app.restoreSheet(i) }, 'Bring back'));
+        el('button', { class: 'trashback', type: 'button', 'aria-label': `Bring back the sheet that starts “${sum.line}”`, onclick: () => this.app.restoreSheet(i) }, 'Fish it out'));
     }));
   }
 

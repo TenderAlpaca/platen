@@ -36,6 +36,8 @@ import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
 import { Speedo } from './ui/speedo.js';
 import { Lessons } from './features/lessons.js';
+import { Archive } from './features/archive.js';
+import { Files } from './ui/files.js';
 import { StartScreen } from './ui/start.js';
 
 const $ = (s) => document.querySelector(s);
@@ -68,7 +70,9 @@ class App {
     this.post = new Post(this);
     this.speedo = new Speedo(this);
     this.lessons = new Lessons(this);
+    this.archive = new Archive(this);
     this.start = new StartScreen(this);
+    this.files = new Files(this);
     this.stampTray = new StampTray(this);
     // Stamps drawn before their typeface arrived get redrawn with it.
     onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
@@ -90,7 +94,7 @@ class App {
       toast: (t, o) => app.toasts.show(t, o),
       closeMenu: () => app.menu?.close(),
       wake: () => app.wakeUi(),
-      get menuOpen() { return !!app.menu?.isOpen; },
+      get menuOpen() { return !!app.menu?.isOpen || !!app.files?.isOpen; },
       get modalOpen() { return app.dialogs.open; },
       get menu() { return app.menu; },
     };
@@ -146,8 +150,14 @@ class App {
       ...(Number.isFinite(prefs.speedo.x) && Number.isFinite(prefs.speedo.y) ? { x: prefs.speedo.x, y: prefs.speedo.y } : {}) };
     if (obj(prefs.lessons)) this.prefs.lessons = { limit: [0, 60, 180, 300].includes(prefs.lessons.limit) ? prefs.lessons.limit : 0,
       best: obj(prefs.lessons.best) ? prefs.lessons.best : {}, doc: typeof prefs.lessons.doc === 'string' ? prefs.lessons.doc : null,
-      back: typeof prefs.lessons.back === 'string' ? prefs.lessons.back : null, log: Array.isArray(prefs.lessons.log) ? prefs.lessons.log.slice(-200) : [] };
-    if (obj(prefs.envelope)) this.prefs.envelope = { to: String(prefs.envelope.to || ''), from: String(prefs.envelope.from || ''), town: String(prefs.envelope.town || '') };
+      back: typeof prefs.lessons.back === 'string' ? prefs.lessons.back : null, log: Array.isArray(prefs.lessons.log) ? prefs.lessons.log.slice(-200) : [],
+      holder: (() => {
+        const H = obj(prefs.lessons.holder) ? prefs.lessons.holder : {};
+        const out = { size: Number.isFinite(H.size) ? clamp(Math.round(H.size), 10, 26) : null };
+        for (const k of ['wide', 'narrow']) if (obj(H[k]) && ['x', 'y', 'w', 'h'].every((f) => Number.isFinite(H[k][f]))) out[k] = { x: H[k].x, y: H[k].y, w: H[k].w, h: H[k].h };
+        return out;
+      })() };
+    if (obj(prefs.envelope)) this.prefs.envelope = { to: String(prefs.envelope.to || ''), from: String(prefs.envelope.from || ''), town: String(prefs.envelope.town || ''), pdf: !!prefs.envelope.pdf };
     if (Number.isFinite(prefs.dittoCount)) this.prefs.dittoCount = prefs.dittoCount;
     this.prefs.skipStart = !!prefs.skipStart;
     this.keysHelp.init();
@@ -289,7 +299,7 @@ class App {
     this.autotype.stop();
     this.machine.reset();
     this.lcd?.clear();
-    if (this.doc && this.doc.id !== 'loading' && this.doc.id !== doc.id) await this.saveNow();
+    if (this.doc && this.doc.id !== 'loading' && this.doc.id !== doc.id) await this.saveNow(true);
     this.lessons?.onDoc(doc.id);
     this.doc = doc;
     this.deriv = new Derivation(doc);
@@ -369,49 +379,36 @@ class App {
     this.ui.toast(`Duplicated “${src.title}”`, { action: 'Open', onAction: () => this.openDocument(copy.id) });
   }
 
+  /** Into the bin, crumpled: it stays there until the bin is emptied. */
   async deleteDoc(id) {
     const entry = id === this.doc.id ? { title: this.doc.title } : this.store.index.docs[id];
-    const ok = await this.dialogs.confirm('Delete document?', `“${entry?.title || 'Untitled'}” will be deleted. You can undo for 10 seconds.`, 'Delete', true);
-    if (!ok) return;
-    if (id === this.doc.id) await this.saveNow();
-    const saved = this.store.index.docs[id] ? { ...this.store.index.docs[id] } : null;
-    delete this.store.index.docs[id];
-    const wasOpen = id === this.doc.id;
-    if (wasOpen) {
-      const next = this.store.listDocs().find((d) => !this.pendingDeletes.has(d.id));
-      const doc = next ? await this.store.loadDoc(next.id).catch(() => null) : null;
-      await this.openDocObject(doc || this.makeDoc(this.doc), { save: !doc });
-    }
-    const timer = setTimeout(() => { this.pendingDeletes.delete(id); if (saved) this.store.index.docs[id] = saved; this.store.deleteDoc(id); }, 10000);
-    this.pendingDeletes.set(id, { timer, saved });
+    const title = entry?.title || 'Untitled';
+    this.audio.ensure();
+    this.audio.crumple();
+    await this.archive.throwAway(id);
     this.menu?.renderDocs();
-    this.ui.toast(`Deleted “${entry?.title || 'Untitled'}”`, {
-      action: 'Undo', ms: 10000,
-      onAction: async () => {
-        clearTimeout(timer);
-        this.pendingDeletes.delete(id);
-        if (saved) this.store.index.docs[id] = saved;
-        await this.store.saveIndexExtras({});
-        if (wasOpen) await this.openDocument(id);
-        this.menu?.renderDocs();
-      },
-    });
+    this.menu?.refresh();
+    this.ui.toast(`“${title}” is in the bin`, { action: 'Fish it out', ms: 8000, onAction: () => this.archive.fishOut(id) });
   }
 
   camState() {
     return { doc: this.doc.id, zoom: this.camera.fitPrev ?? this.camera.zoom, uz: !!this.camera.userZoomed, lx: Math.round(this.camera.look.x), ly: Math.round(this.camera.look.y) };
   }
 
-  async saveNow() {
+  /** Save the open document; `freshThumb` redraws its picture (it's leaving the machine, or being put away). */
+  async saveNow(freshThumb) {
     if (this.loading || !this.doc || this.doc.id === 'loading') return;
     this.scheduleSave.cancel?.();
     const S = this.replay.open ? this.replay.liveDeriv.state : this.state;
     const info = { pages: livePages(S).length, words: countWords(docText(S)), cam: this.camState() };
-    if (!this.doc.thumb || Date.now() - this.lastThumb > 15000) {
+    if (freshThumb || !this.doc.thumb || Date.now() - this.lastThumb > 15000) {
       this.lastThumb = Date.now();
       try {
         const first = livePages(S)[0]?.pg || S.pages[0];
         const c = await PageSurface.renderFull(this.ink, first, 110 / first.w, {});
+        const cx = c.getContext('2d');
+        cx.globalCompositeOperation = 'destination-over'; cx.setTransform(1, 0, 0, 1, 0, 0);
+        cx.fillStyle = '#d9d3c7'; cx.fillRect(0, 0, c.width, c.height); // punched holes, not black
         info.thumb = c.toDataURL('image/jpeg', 0.72);
       } catch { /* thumbnails are optional */ }
     }
@@ -467,6 +464,13 @@ class App {
       if (fx.discard != null && this.viewPage === fx.discard) this.showPage(S.page);
       this.pagestack.update();
       this.pagestack.updateBrowse();
+      return;
+    }
+    if (fx.paper) {
+      // Folded, crumpled, ironed or punched: the whole sheet changes, so draw it again.
+      if (fx.pages.includes(this.viewPage) && !this.viewCarbon) { this.surface.setPage(S.pages[this.viewPage]); this.surface.refresh(); }
+      this.pagestack.update();
+      this.afterFx();
       return;
     }
     if (fx.newSheet != null || fx.reinsert != null) {
@@ -689,11 +693,16 @@ class App {
       if (target) to = target.i;
     }
     const nTo = to != null ? live.find((p) => p.i === to).n : null;
-    const mk = () => ({ t: this.docT(), k: 'sheetDiscard', page, paper: s.paper, size: s.paperSize, ...(to != null ? { to } : {}) });
+    const mk = () => {
+      // Scrunched up on the way to the bin: if it ever comes back, it comes back crumpled.
+      this.append({ t: this.docT(), k: 'crumple', page, seed: randomSeed() });
+      return { t: this.docT(), k: 'sheetDiscard', page, paper: s.paper, size: s.paperSize, ...(to != null ? { to } : {}) };
+    };
     const done = () => {
       const evIdx = this.doc.events.length - 1;
-      const msg = to != null ? `Blank sheet thrown away. Back on sheet ${nTo}.` : `Sheet ${n} thrown away`;
-      this.ui.toast(msg, { action: 'Undo', ms: 8000, onAction: () => this.restoreSheet(page, evIdx) });
+      this.archive.sheetBinned(page);
+      const msg = to != null ? `Blank sheet in the bin. Back on sheet ${nTo}.` : `Sheet ${n} is in the bin`;
+      this.ui.toast(msg, { action: 'Fish it out', ms: 8000, onAction: () => this.restoreSheet(page, evIdx) });
       this.flashStack();
     };
     if (page !== S.page) {
@@ -730,8 +739,9 @@ class App {
     if (!S.discarded?.[page]) return;
     if (this.deriv.lastUndoableIndex() === evIdx) this.append({ t: this.docT(), k: 'undo' });
     else this.append({ t: this.docT(), k: 'sheetRestore', page });
+    this.archive.sheetRestored(page);
     this.audio.feed(260);
-    this.ui.toast('Sheet brought back', { ms: 2000 });
+    this.ui.toast('Sheet fished out of the bin, crumpled. The iron will flatten it.', { ms: 3500 });
     this.pagestack.update();
   }
 
@@ -848,6 +858,7 @@ class App {
     switch (name) {
       case 'escape':
         if (this.dialogs.open) { this.dialogs.closeTop(); return; }
+        if (this.files?.isOpen) { this.files.escape(); return; }
         if (this.stampTray.open) { this.stampTray.close(); return; }
         if (!this.toolrail.brushCard.hidden) { this.toolrail.closeBrush(); return; }
         if (this.props.held) { this.props.putDown(); return; }
@@ -880,7 +891,7 @@ class App {
       case 'save':
         this.saveNow().then(() => this.ui.toast(this.store.backend === 'memory' ? 'This browser can’t keep documents here: export it from the menu' : 'Saved'));
         return;
-      case 'open': if (this.replay.open) this.replay.close(); this.menu?.open('documents'); return;
+      case 'open': if (this.replay.open) this.replay.close(); if (!this.loading) this.files.toggle('desk'); return;
       case 'newDoc': if (!this.loading) this.newDocument(); return;
       case 'pdf': this.exporter.run('PDF', () => this.exporter.pdf()); return;
       case 'mute':

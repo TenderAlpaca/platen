@@ -50,7 +50,7 @@ export class StartScreen {
       out.push({ id: 'resume', line: 'Start typing', note: 'A clean sheet is in the machine.' });
     }
     out.push({ id: 'class', line: 'Typing class', note: 'Letters, drafts and telegrams against the clock.' });
-    if (Object.keys(app.store.index.docs || {}).length > 1) out.push({ id: 'open', line: 'Open another document' });
+    if (Object.keys(app.store.index.docs || {}).length > 1) out.push({ id: 'open', line: 'Go to your files', note: 'The desk, the filing cabinet, the shelf, the letter tray and the bin.' });
     return out;
   }
 
@@ -196,7 +196,7 @@ export class StartScreen {
     app.input.focus();
     if (it.id === 'new') await app.newDocument();
     else if (it.id === 'class') await app.lessons.open();
-    else if (it.id === 'open') app.menu?.open('documents');
+    else if (it.id === 'open') app.files.open('desk');
     else if (!app.doc.events.some((e) => e.k === 'strike')) {
       const keyboard = matchMedia('(hover: hover) and (pointer: fine)').matches;
       app.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper to start typing.', 'welcome', 5000);

@@ -84,6 +84,8 @@ export function grade(r) {
 
 const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const HOLDER_TEXT = [10, 26];
+const HOLDER_MIN = { w: 260, h: 220 };
 
 export class Lessons {
   constructor(app) {
@@ -324,8 +326,17 @@ export class Lessons {
       this.sheetEl = el('div', { class: 'holder-sheet' });
       this.guideEl = el('div', { class: 'holder-guide', 'aria-hidden': 'true' });
       this.standEl = el('div', { class: 'holder-stand' }, this.sheetEl, this.guideEl);
-      this.holder = el('aside', { id: 'holder', 'aria-label': 'Copy holder' }, el('div', { class: 'holder-bar' }, this.titleEl, this.clockEl, hand, close), this.standEl);
+      this.sizeOut = el('span', { class: 'holder-size-out', 'aria-live': 'polite' });
+      const step = (label, d, title) => el('button', { class: 'btn icon holder-step', type: 'button', 'aria-label': title, title, onclick: () => this.setSize(d) }, label);
+      this.fitBtn = el('button', { class: 'btn small holder-fit', type: 'button', title: 'Size the text to the holder', onclick: () => this.setSize(null) }, 'Fit');
+      const foot = el('div', { class: 'holder-foot' }, el('span', { text: 'Text' }), step('−', -1, 'Smaller text'), this.sizeOut, step('+', 1, 'Larger text'), this.fitBtn,
+        el('span', { class: 'holder-grip', 'data-edge': 'br', title: 'Drag to resize' }));
+      const edges = ['l', 'r', 'b', 'bl', 'br'].map((e) => el('div', { class: 'holder-edge', 'data-edge': e, 'aria-hidden': 'true' }));
+      const bar = el('div', { class: 'holder-bar', title: 'Drag to move. Double-click to put it back.' }, this.titleEl, this.clockEl, hand, close);
+      this.holder = el('aside', { id: 'holder', 'aria-label': 'Copy holder' }, bar, this.standEl, foot, ...edges);
       document.querySelector('#ui').append(this.holder);
+      this.wireHolder(bar);
+      addEventListener('resize', () => { if (this.holder.hidden) return; this.applyGeom(); this.relayout(); });
     }
     this.titleEl.replaceChildren(el('small', { text: KINDS[p.kind].name }), document.createTextNode(p.title));
     this.holder.className = `kind-${p.kind}`;
@@ -372,7 +383,8 @@ export class Lessons {
     this.lineEls = lines;
     this.sheetEl.replaceChildren(...sheet);
     this.holder.hidden = false;
-    // Lines stay as they are on the page: the type shrinks to fit the holder rather than wrap.
+    this.applyGeom();
+    // Lines stay as they are on the page (see fit).
     this.longest = p.kind === 'telegram' ? 0 : Math.max(...lines.map((n) => (n.textContent || '').replace(/\^/g, '').length));
     this.fit();
     this.clockEl.classList.remove('low');
@@ -385,12 +397,107 @@ export class Lessons {
 
   fit() {
     if (!this.holder || this.holder.hidden) return;
-    if (!this.longest) { this.sheetEl.style.fontSize = ''; return; }
-    const room = this.standEl.clientWidth - 36;
-    // Courier is six-tenths of an em wide; drafts need a little more for the pen above.
-    const px = clamp(room / (this.longest * 0.6 + 1), 9, 13.5);
-    this.sheetEl.style.fontSize = `${px.toFixed(2)}px`;
-    if (!this.onResize) { this.onResize = () => { this.fit(); if (this.guideLine) this.guideTo(this.lineEls.indexOf(this.guideLine) >= 0 ? this.lineOfWord.indexOf(this.lineEls.indexOf(this.guideLine)) : 0, true); }; addEventListener('resize', this.onResize); }
+    const sheet = this.sheetEl, size = this.holderPrefs.size;
+    let px = null, wrap = false;
+    if (this.longest) {
+      const room = this.standEl.clientWidth - 36;
+      // Courier is six-tenths of an em wide; drafts need a little more for the pen above.
+      // Lines stay as they are on the page while the type is easy to read. Past that (or when
+      // you've asked for bigger text) long lines run on, indented, with a return mark at
+      // each real line end.
+      const whole = room / (this.longest * 0.6 + 1);
+      this.autoPx = Math.min(whole, 15);
+      if (size) { px = size; wrap = size > whole + 0.01; } else { wrap = this.autoPx < 12; px = wrap ? 13 : this.autoPx; }
+    } else if (size) px = size; // the telegram tape wraps on its own
+    sheet.classList.toggle('wrap', wrap);
+    sheet.style.fontSize = px ? `${px.toFixed(2)}px` : '';
+    this.sizeOut.textContent = String(Math.round(parseFloat(getComputedStyle(sheet).fontSize)));
+    this.fitBtn.setAttribute('aria-pressed', String(!size));
+  }
+
+  /** Refit and put the guide back under the line it was on. */
+  relayout() {
+    this.fit();
+    if (!this.guideLine) return;
+    const li = this.lineEls.indexOf(this.guideLine);
+    this.guideTo(li >= 0 ? Math.max(0, this.lineOfWord.indexOf(li)) : 0, true);
+  }
+
+  get holderPrefs() {
+    const P = this.prefs;
+    if (!P.holder || typeof P.holder !== 'object') P.holder = { size: null };
+    return P.holder;
+  }
+
+  /** A null step goes back to fitting the text to the holder. */
+  setSize(d) {
+    const H = this.holderPrefs;
+    if (d === null) H.size = null;
+    else {
+      const cur = H.size ?? Math.round(parseFloat(getComputedStyle(this.sheetEl).fontSize));
+      H.size = clamp(cur + d, HOLDER_TEXT[0], HOLDER_TEXT[1]);
+    }
+    this.app.savePrefs();
+    this.relayout();
+    this.app.input.focus();
+  }
+
+  // Phones and desks keep their own place for it: prefs may follow you between them.
+  geomKey() { return matchMedia('(max-width: 760px)').matches ? 'narrow' : 'wide'; }
+
+  applyGeom() {
+    const g = this.holderPrefs[this.geomKey()];
+    if (g) this.placeHolder(g);
+    else Object.assign(this.holder.style, { left: '', top: '', width: '', height: '', right: '', bottom: '' });
+  }
+
+  placeHolder(g) {
+    const vw = innerWidth, vh = innerHeight, M = 6;
+    const w = clamp(g.w, Math.min(HOLDER_MIN.w, vw - 2 * M), vw - 2 * M);
+    const h = clamp(g.h, Math.min(HOLDER_MIN.h, vh - 2 * M), vh - 2 * M);
+    const x = clamp(g.x, M, vw - w - M), y = clamp(g.y, M, vh - h - M);
+    this.geom = { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    Object.assign(this.holder.style, { left: `${this.geom.x}px`, top: `${this.geom.y}px`, width: `${this.geom.w}px`, height: `${this.geom.h}px`, right: 'auto', bottom: 'auto' });
+  }
+
+  /** The bar moves it; the sides, the bottom and the corner grip resize it. */
+  wireHolder(bar) {
+    const h = this.holder;
+    const start = (e, edge) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const r = h.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, tgt = e.currentTarget;
+      tgt.setPointerCapture(e.pointerId);
+      h.classList.add(edge ? 'resizing' : 'moving');
+      const move = (ev) => {
+        const dx = ev.clientX - x0, dy = ev.clientY - y0;
+        let x = r.left, y = r.top, w = r.width, hh = r.height;
+        if (!edge) { x += dx; y += dy; } else {
+          if (edge.includes('l')) { const nw = clamp(w - dx, HOLDER_MIN.w, r.right - 6); x = r.right - nw; w = nw; }
+          if (edge.includes('r')) w = Math.max(HOLDER_MIN.w, w + dx);
+          if (edge.includes('b')) hh = Math.max(HOLDER_MIN.h, hh + dy);
+        }
+        this.placeHolder({ x, y, w, h: hh });
+        if (edge) this.relayout();
+      };
+      const up = () => {
+        tgt.removeEventListener('pointermove', move); tgt.removeEventListener('pointerup', up); tgt.removeEventListener('pointercancel', up);
+        h.classList.remove('moving', 'resizing');
+        if (this.geom) { this.holderPrefs[this.geomKey()] = { ...this.geom }; this.app.savePrefs(); }
+        this.app.input.focus();
+      };
+      tgt.addEventListener('pointermove', move); tgt.addEventListener('pointerup', up); tgt.addEventListener('pointercancel', up);
+    };
+    bar.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) start(e, null); });
+    bar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      delete this.holderPrefs[this.geomKey()];
+      this.geom = null;
+      this.app.savePrefs();
+      this.applyGeom();
+      this.relayout();
+    });
+    h.querySelectorAll('[data-edge]').forEach((n) => n.addEventListener('pointerdown', (e) => start(e, n.dataset.edge)));
   }
 
   /** The line guide sits under the line with this word on it; the sheet scrolls to keep it in view. */

@@ -1,0 +1,677 @@
+// Your files: the office around the typewriter. Five places a document can be —
+// on the desk, in the filing cabinet, on the shelf (binders, and the books they become),
+// in the letter tray, in the bin — each shown in its own material. Anything can be
+// picked up and read through without putting it in the machine; the reader is also
+// where you act on it.
+
+import { el, fmtDateTime, hash32, mulberry32, makeCanvas, clamp } from '../util.js';
+import { Derivation, livePages, isPunched } from '../model.js';
+import { PageSurface } from '../render/page.js';
+import { holeCircles } from '../render/fold.js';
+import { placeOf, PLACE_NAMES, COVERS, BINDERS } from '../features/archive.js';
+import { PAPERS } from '../profiles.js';
+
+const S = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
+const ICONS = {
+  // Loose sheets, one askew.
+  desk: S('<path d="M6.5 5.5h9l2.5 2.5v11.5H6.5z"/><path d="M4.2 8.3 11 4.6l.7 1.3" /><path d="M9 11h6.5M9 14h6.5M9 17h4"/>'),
+  // A three-drawer cabinet, a label holder and a pull on each drawer.
+  cabinet: S('<rect x="5" y="2.8" width="14" height="18.4" rx="1"/><path d="M5 8.9h14M5 15h14"/><path d="M10 6h4M10 12h4M10 18h4"/><path d="M10.6 4.6h2.8"/>'),
+  // Spines on a shelf: two binders with finger rings and a book leaning.
+  shelf: S('<path d="M2.8 20.2h18.4"/><rect x="4.4" y="5.2" width="4.2" height="15"/><rect x="9.2" y="7" width="4.2" height="13.2"/><circle cx="6.5" cy="16.6" r=".9"/><circle cx="11.3" cy="16.8" r=".9"/><path d="M15.6 20.2 17 7.4l3.4.5-1.4 12.3"/>'),
+  // A letter tray with an envelope in it.
+  tray: S('<path d="M3 14.5h4.2l1.4 2.4h6.8l1.4-2.4H21v4.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><rect x="6" y="5.5" width="12" height="8" rx=".6"/><path d="M6.2 6 12 10.2 17.8 6"/>'),
+  // A wastepaper basket with a ball of paper in it.
+  bin: S('<path d="M5 8h14l-1.5 12.2a1 1 0 0 1-1 .8h-9a1 1 0 0 1-1-.8z"/><path d="M8.4 11.5l.6 6.5M12 11.5v6.5M15.6 11.5l-.6 6.5"/><path d="M9.6 6.8c-.3-1.8 1.3-3.3 3-2.9 1.4.3 2.6 1.4 2.1 2.9"/>'),
+};
+const PLACES = ['desk', 'cabinet', 'shelf', 'tray', 'bin'];
+const EMPTY = {
+  desk: 'Nothing else on the desk.',
+  cabinet: 'The cabinet is empty. Put a document away with “File it” and it gets a folder here.',
+  shelf: 'No binders yet. Put a document in a binder and the punch makes its holes; bind a binder and it becomes a book.',
+  tray: 'No letters. Seal one in an envelope with the envelope on the tool rail and it waits here.',
+  bin: 'The bin is empty.',
+};
+
+const svgSpan = (cls, svg) => { const s = el('span', { class: cls }); s.innerHTML = svg; return s; };
+const sheetsText = (n) => `${n || 1} ${n === 1 || !n ? 'sheet' : 'sheets'}`;
+const dayText = (t) => (t ? fmtDateTime(t) : '');
+
+export class Files {
+  constructor(app) {
+    this.app = app;
+    this.isOpen = false;
+    this.place = 'desk';
+    this.thumbs = new Map();
+    this.tabs = new Map();
+    this.closeBtn = el('button', { class: 'btn icon files-close', type: 'button', 'aria-label': 'Close your files (Esc)', onclick: () => this.close() }, '✕');
+    const nav = el('div', { class: 'files-places', role: 'tablist', 'aria-label': 'Places' });
+    for (const p of PLACES) {
+      const count = el('span', { class: 'fp-count' });
+      const b = el('button', { class: 'fp', type: 'button', role: 'tab', 'aria-selected': 'false', 'data-place': p, onclick: () => this.show(p) },
+        svgSpan('fp-icon', ICONS[p]), el('span', { class: 'fp-name', text: PLACE_NAMES[p] }), count);
+      b.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        e.preventDefault();
+        const i = (PLACES.indexOf(p) + (e.key === 'ArrowRight' ? 1 : -1) + PLACES.length) % PLACES.length;
+        this.show(PLACES[i]);
+        this.tabs.get(PLACES[i]).btn.focus();
+      });
+      this.tabs.set(p, { btn: b, count });
+      nav.append(b);
+    }
+    this.body = el('div', { class: 'files-body', role: 'tabpanel' });
+    this.root = el('div', { id: 'files', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Your files', hidden: true },
+      el('div', { class: 'files-room' },
+        el('div', { class: 'files-head' }, el('h2', { text: 'Your files' }), nav, this.closeBtn),
+        this.body));
+    document.querySelector('#ui').append(this.root);
+    this.root.addEventListener('pointerdown', (e) => { if (e.target === this.root) this.close(); });
+    this.reader = new Reader(app, this);
+    app.archive.onChange(() => { if (this.isOpen) this.render(); });
+  }
+
+  open(place = this.place, focusId) {
+    const app = this.app;
+    if (app.menu?.isOpen) app.menu.close();
+    if (app.props?.held) app.props.putDown(true);
+    this.isOpen = true;
+    this.root.hidden = false;
+    document.body.classList.add('files-open');
+    requestAnimationFrame(() => this.root.classList.add('in'));
+    app.audio.ensure();
+    this.show(place, focusId);
+    if (place === 'cabinet') app.audio.drawer?.(true);
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.reader.close(true);
+    this.isOpen = false;
+    this.root.classList.remove('in');
+    document.body.classList.remove('files-open');
+    setTimeout(() => { if (!this.isOpen) this.root.hidden = true; }, 220);
+    this.app.input.focus();
+  }
+
+  toggle(place) { if (this.isOpen) this.close(); else this.open(place); }
+
+  /** Esc: the reader first, then the room. */
+  escape() { if (this.reader.isOpen) this.reader.close(); else this.close(); }
+
+  show(place, focusId) {
+    if (place !== this.place && place === 'cabinet' && this.isOpen) this.app.audio.drawer?.(true);
+    this.place = place;
+    for (const [p, t] of this.tabs) t.btn.setAttribute('aria-selected', String(p === place));
+    this.render(focusId);
+  }
+
+  counts() {
+    const A = this.app.archive;
+    return { desk: A.in('desk').length, cabinet: A.in('cabinet').length, shelf: A.in('shelf').length, tray: A.in('tray').length, bin: A.in('bin').length + A.binnedSheets().length };
+  }
+
+  render(focusId) {
+    const c = this.counts();
+    for (const [p, t] of this.tabs) t.count.textContent = c[p] ? String(c[p]) : '';
+    const f = { desk: () => this.renderDesk(), cabinet: () => this.renderCabinet(), shelf: () => this.renderShelf(), tray: () => this.renderTray(), bin: () => this.renderBin() }[this.place];
+    this.body.className = `files-body at-${this.place}`;
+    this.body.replaceChildren(...f());
+    if (focusId) requestAnimationFrame(() => this.body.querySelector(`[data-id="${focusId}"]`)?.focus());
+  }
+
+  /** The first sheet's picture, from the saved document (the open one's is current). */
+  thumbImg(d, cls = 'f-thumb') {
+    const img = el('img', { class: cls, alt: '', draggable: 'false' });
+    const set = (t) => { if (typeof t === 'string' && t.startsWith('data:image/')) img.src = t; };
+    if (d.id === this.app.doc.id) set(this.app.doc.thumb);
+    else if (this.thumbs.has(d.id)) set(this.thumbs.get(d.id));
+    else this.app.store.getMeta(d.id).then((m) => { this.thumbs.set(d.id, m?.thumb || null); set(m?.thumb); });
+    return img;
+  }
+
+  empty(place) { return el('p', { class: 'files-empty', text: EMPTY[place] }); }
+
+  // ── on the desk ─────────────────────────────────────────────────────
+  renderDesk() {
+    const app = this.app, A = app.archive;
+    const cur = { ...app.store.index.docs[app.doc.id], id: app.doc.id, title: app.doc.title, archive: app.doc.archive };
+    const kind = cur.archive?.kind;
+    const binder = kind === 'binder';
+    const act = (label, fn, cls = '') => el('button', { class: `btn small ${cls}`, type: 'button', onclick: fn }, label);
+    const inMachine = el('section', { class: 'machine-doc', 'aria-label': 'In the machine' },
+      el('button', { class: 'md-sheet', type: 'button', 'data-id': cur.id, 'aria-label': `Read “${cur.title}”`, onclick: () => this.reader.open(cur) }, this.thumbImg(cur, 'md-thumb')),
+      el('div', { class: 'md-text' },
+        el('p', { class: 'md-where', text: 'In the machine' }),
+        el('h3', { class: 'md-title', text: cur.title || 'Untitled' }),
+        el('p', { class: 'md-meta', text: `${sheetsText(cur.pages)}, ${(cur.words || 0).toLocaleString('en-GB')} words` }),
+        el('div', { class: 'md-actions' },
+          act('File it', () => this.put(cur.id, 'cabinet')),
+          act(binder ? 'Back in its binder' : 'Put it in a binder', () => (binder ? this.put(cur.id, 'binder', cur.archive?.cover) : this.binderDialog(cur))),
+          act('Seal it in an envelope', () => { this.close(); app.post.envelope(); }),
+          ...this.throwButtons(cur.id, app.state, app.viewPage, act))));
+    const others = A.in('desk').filter((d) => d.id !== app.doc.id);
+    const rng = mulberry32(7);
+    const loose = el('div', { class: 'loose' }, ...others.map((d) => {
+      const b = el('button', { class: 'loose-sheet', type: 'button', 'data-id': d.id, 'aria-label': `Read “${d.title}”`, onclick: () => this.reader.open(d) },
+        this.thumbImg(d), el('span', { class: 'ls-title', text: d.title || 'Untitled' }),
+        el('span', { class: 'ls-meta', text: `${sheetsText(d.pages)}, ${dayText(d.updated)}` }));
+      b.style.setProperty('--tilt', `${((rng() - 0.5) * 5).toFixed(2)}deg`);
+      return b;
+    }));
+    return [inMachine, el('h3', { class: 'files-sub', text: 'Also on the desk' }), others.length ? loose : this.empty('desk')];
+  }
+
+  // ── the filing cabinet ──────────────────────────────────────────────
+  renderCabinet() {
+    const docs = this.app.archive.in('cabinet').sort((a, b) => (a.title || '').localeCompare(b.title || '', 'en', { numeric: true }));
+    if (!docs.length) return [this.empty('cabinet')];
+    // Looking down into the open drawer: folders one behind another, tabs staggered.
+    const drawer = el('div', { class: 'drawer' }, ...docs.map((d, i) => {
+      const meta = `${sheetsText(d.pages)}, filed ${dayText(d.archive?.at)}`;
+      const f = el('button', { class: `folder tab-${i % 3}`, type: 'button', 'data-id': d.id, title: meta, 'aria-label': `Open the folder “${d.title}”, ${meta}`, onclick: () => this.reader.open(d) },
+        el('span', { class: 'folder-tab' }, el('span', { class: 'typed', text: d.title || 'Untitled' })),
+        el('span', { class: 'folder-body' }));
+      f.style.zIndex = String(i + 1); // nearer folders, lower down, hide the bottoms of those behind
+      return f;
+    }), el('div', { class: 'drawer-front', 'aria-hidden': 'true' }, el('span', { class: 'drawer-label' }, el('span', { text: 'A–Z' })), el('span', { class: 'drawer-pull' })));
+    return [drawer];
+  }
+
+  // ── the shelf ───────────────────────────────────────────────────────
+  renderShelf() {
+    const docs = this.app.archive.in('shelf').sort((a, b) => (a.archive?.at || 0) - (b.archive?.at || 0));
+    if (!docs.length) return [this.empty('shelf')];
+    const spines = docs.map((d) => {
+      const book = d.archive?.kind === 'book';
+      const n = d.pages || 1;
+      const w = book ? clamp(26 + n * 2.2, 30, 70) : clamp(44 + n * 0.8, 50, 76);
+      const label = book ? (d.archive?.spine || d.title || 'Untitled') : (d.title || 'Untitled');
+      const b = el('button', { class: `spine ${book ? 'book' : 'binder'}`, type: 'button', 'data-id': d.id, 'aria-label': `${book ? 'The book' : 'The binder'} “${label}”`, onclick: () => this.reader.open(d) });
+      b.style.width = `${w}px`;
+      if (book) {
+        const C = COVERS[d.archive?.cover] || COVERS.oxblood;
+        b.style.setProperty('--cloth', C.cloth); b.style.setProperty('--gilt', C.ink);
+        b.append(el('span', { class: 'band top' }), el('span', { class: 'spine-title', text: label }), el('span', { class: 'band bottom' }));
+      } else {
+        const B = BINDERS[d.archive?.cover] || BINDERS.marbled;
+        b.style.setProperty('--board', B.board);
+        b.classList.toggle('marbled', (d.archive?.cover || 'marbled') === 'marbled');
+        b.append(el('span', { class: 'spine-window' }, el('span', { class: 'typed', text: label })), el('span', { class: 'spine-ring' }));
+      }
+      return b;
+    });
+    return [el('div', { class: 'shelf' }, el('div', { class: 'shelf-row' }, ...spines), el('div', { class: 'shelf-plank', 'aria-hidden': 'true' }))];
+  }
+
+  // ── the letter tray ─────────────────────────────────────────────────
+  renderTray() {
+    const docs = this.app.archive.in('tray').sort((a, b) => (b.archive?.env?.t || 0) - (a.archive?.env?.t || 0));
+    if (!docs.length) return [this.empty('tray')];
+    const rng = mulberry32(3);
+    return [el('div', { class: 'tray' }, ...docs.map((d) => {
+      const env = d.archive?.env || {};
+      const fig = el('span', { class: 'env-face' });
+      requestAnimationFrame(() => fig.append(this.envelopeCanvas(d)));
+      const b = el('button', { class: 'tray-env', type: 'button', 'data-id': d.id, 'aria-label': `Letter “${d.title}”${env.to ? `, to ${env.to.split('\n')[0]}` : ''}`, onclick: () => this.reader.open(d) },
+        fig, el('span', { class: 'env-cap' }, el('span', { class: 'ls-title', text: d.title || 'Untitled' }), el('span', { class: 'ls-meta', text: `Sealed ${dayText(env.t)}` })));
+      b.style.setProperty('--tilt', `${((rng() - 0.5) * 3).toFixed(2)}deg`);
+      return b;
+    }))];
+  }
+
+  envelopeCanvas(d) {
+    const env = d.archive?.env || {};
+    const key = `${d.id}|${env.t}`;
+    this.envCache ||= new Map();
+    let url = this.envCache.get(key);
+    if (!url) {
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      const { canvas } = this.app.post.renderEnvelope({ size: env.size || 'A4' }, 0.62 * dpr, { to: env.to, from: env.from, town: env.town, seed: hash32(d.id) });
+      url = canvas.toDataURL('image/jpeg', 0.86);
+      this.envCache.set(key, url);
+    }
+    return el('img', { src: url, alt: '' });
+  }
+
+  // ── the bin ─────────────────────────────────────────────────────────
+  renderBin() {
+    const A = this.app.archive;
+    const docs = A.in('bin'), sheets = A.binnedSheets();
+    if (!docs.length && !sheets.length) return [this.empty('bin')];
+    const balls = [
+      ...docs.map((d) => this.ball(d.id, 1 + Math.min(d.pages || 1, 8) * 0.08, d.title || 'Untitled', sheetsText(d.pages), () => this.reader.open(d))),
+      ...sheets.map((s) => this.ball(`${s.doc.id}:${s.page}`, 0.86, s.doc.title || 'Untitled', `One sheet, ${dayText(s.t)}`, () => this.reader.open(s.doc, { sheet: s.page }))),
+    ];
+    const empty = el('button', { class: 'btn small danger', type: 'button', onclick: () => this.emptyBin() }, 'Empty the bin');
+    return [el('div', { class: 'basket' }, ...balls), el('div', { class: 'bin-foot' }, el('p', { class: 'files-note', text: 'Fish anything out and it comes back crumpled; the iron on the tool rail flattens it again. Emptying the bin deletes it for good.' }), empty)];
+  }
+
+  ball(key, size, title, meta, onclick) {
+    const px = Math.round(78 * size);
+    const c = paperBall(hash32(key), px * Math.min(2, devicePixelRatio || 1));
+    c.style.width = c.style.height = `${px}px`;
+    return el('button', { class: 'ball', type: 'button', 'data-id': key, 'aria-label': `Read “${title}”`, onclick }, c,
+      el('span', { class: 'ls-title', text: title }), el('span', { class: 'ls-meta', text: meta }));
+  }
+
+  async emptyBin() {
+    const app = this.app;
+    const n = this.counts().bin;
+    const ok = await app.dialogs.confirm('Empty the bin?', `${n === 1 ? 'The one thing' : `All ${n} things`} in it will be gone for good.`, 'Empty the bin', true);
+    if (!ok) return;
+    app.audio.crumple();
+    await app.archive.emptyBin();
+    app.ui.toast('The bin is empty', { ms: 2400 });
+  }
+
+  /**
+   * One sheet, or the whole document. With a single sheet there's only the one choice.
+   * `page` is the sheet in view (its index in the document).
+   */
+  throwButtons(id, S, page, act) {
+    const live = livePages(S);
+    if (live.length < 2) return [act('Throw it away', () => this.put(id, 'bin'), 'danger')];
+    const n = live.find((p) => p.i === page)?.n ?? 1;
+    return [act(`Throw sheet ${n} away`, () => this.throwSheet(id, page, n), 'danger'), act('Throw it all away', () => this.put(id, 'bin'), 'danger')];
+  }
+
+  async throwSheet(id, page, n) {
+    const app = this.app;
+    app.audio.crumple();
+    await app.archive.throwSheet(id, page);
+    if (id !== app.doc.id) app.ui.toast(`Sheet ${n} is in the bin`, { action: 'Fish it out', ms: 8000, onAction: () => app.archive.fishSheet(id, page) });
+    if (this.reader.isOpen) await this.reader.reopen();
+    else this.render();
+  }
+
+  // ── putting things away ─────────────────────────────────────────────
+  async put(id, where, cover) {
+    const app = this.app, A = app.archive;
+    const title = (id === app.doc.id ? app.doc.title : app.store.index.docs[id]?.title) || 'Untitled';
+    if (where === 'cabinet') { app.audio.drawer?.(false); await A.fileAway(id); app.ui.toast(`“${title}” is filed in the cabinet`, { ms: 2600 }); }
+    else if (where === 'binder') { app.audio.punch?.(); await A.intoBinder(id, cover); app.ui.toast(`Punched and on the shelf in a binder`, { ms: 2600 }); }
+    else if (where === 'bin') { app.audio.crumple(); await A.throwAway(id); app.ui.toast(`“${title}” is in the bin`, { action: 'Fish it out', ms: 8000, onAction: () => A.fishOut(id) }); }
+    this.reader.close(true);
+    this.render();
+  }
+
+  /** Into a binder: choose its boards. */
+  async binderDialog(d) {
+    const app = this.app;
+    let pick = 'marbled';
+    const opts = Object.entries(BINDERS).map(([id, B]) => {
+      const b = el('button', { class: `swatch binder-swatch${id === 'marbled' ? ' marbled' : ''}`, type: 'button', 'aria-pressed': String(id === pick), title: B.name, 'aria-label': B.name, onclick: () => { pick = id; opts.forEach((o) => o.setAttribute('aria-pressed', String(o === b))); } });
+      b.style.setProperty('--board', B.board);
+      return b;
+    });
+    const notebook = d.id === app.doc.id && livePages(app.state).every(({ pg }) => PAPERS[pg.paper]?.holes);
+    const body = el('div', { class: 'swatch-pick' },
+      el('p', { class: 'dialog-text', text: notebook ? 'Notebook paper comes punched, so it goes straight in.' : 'The punch makes two holes down the left side of every sheet (three on Letter paper). They stay.' }),
+      el('div', { class: 'swatches', role: 'group', 'aria-label': 'Binder' }, ...opts));
+    const v = await app.dialogs.modal({ title: 'Put it in a binder', body, buttons: [{ label: 'Cancel', value: null }, { label: notebook ? 'Put it in' : 'Punch it and put it in', value: 'go', primary: true }] });
+    if (v) await this.put(d.id, 'binder', pick);
+  }
+
+  /** A binder becomes a book: choose the cloth and what's on the spine. */
+  async bindDialog(d) {
+    const app = this.app;
+    let pick = 'oxblood';
+    const opts = Object.entries(COVERS).map(([id, C]) => {
+      const b = el('button', { class: 'swatch', type: 'button', 'aria-pressed': String(id === pick), title: C.name, 'aria-label': C.name, onclick: () => { pick = id; opts.forEach((o) => o.setAttribute('aria-pressed', String(o === b))); } });
+      b.style.setProperty('--board', C.cloth);
+      return b;
+    });
+    const spine = el('input', { type: 'text', maxlength: '60', 'aria-label': 'Title on the spine' });
+    spine.value = d.title || '';
+    const body = el('div', { class: 'swatch-pick' },
+      el('p', { class: 'dialog-text', text: 'A bound book is for reading: its pages turn, but nothing more gets typed in it. You can always make a copy to type on.' }),
+      el('div', { class: 'swatches', role: 'group', 'aria-label': 'Cloth' }, ...opts),
+      el('label', { class: 'field' }, el('span', { text: 'Title on the spine' }), spine));
+    const v = await app.dialogs.modal({ title: 'Bind it as a book', body, buttons: [{ label: 'Cancel', value: null }, { label: 'Bind it', value: 'go', primary: true }] });
+    if (!v) return false;
+    await app.archive.bind(d.id, pick, spine.value.trim());
+    app.ui.toast('Bound. It’s on the shelf.', { ms: 2600 });
+    return true;
+  }
+}
+
+/** A sheet balled up, drawn from above: a lumpy outline, facets catching the light, crease lines. */
+function paperBall(seed, px) {
+  const c = makeCanvas(px, px);
+  const g = c.getContext('2d');
+  const rng = mulberry32(seed);
+  const R = px * 0.42, cx = px / 2, cy = px / 2;
+  const n = 16;
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (rng() - 0.5) * 0.25;
+    const r = R * (0.82 + rng() * 0.22);
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  g.save();
+  g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = px * 0.08; g.shadowOffsetY = px * 0.05;
+  g.fillStyle = '#e9e2d2';
+  g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill();
+  g.restore();
+  g.save();
+  g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.clip();
+  // Facets fanning from points inside the ball.
+  const inner = Array.from({ length: 7 }, () => [cx + (rng() - 0.5) * R * 1.1, cy + (rng() - 0.5) * R * 1.1]);
+  for (let i = 0; i < n; i++) {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % n], [qx, qy] = inner[i % inner.length];
+    const lit = ((ax + bx) / 2 - cx) * -0.6 + ((ay + by) / 2 - cy) * -0.8;
+    const v = clamp(lit / R, -1, 1);
+    g.fillStyle = v > 0 ? `rgba(255,253,246,${(0.25 + v * 0.45).toFixed(2)})` : `rgba(96,84,62,${(0.12 - v * 0.38).toFixed(2)})`;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(qx, qy); g.closePath(); g.fill();
+  }
+  for (let i = 0; i < inner.length; i++) {
+    const [ax, ay] = inner[i], [bx, by] = inner[(i + 2) % inner.length];
+    g.fillStyle = `rgba(${rng() < 0.5 ? '96,84,62,0.16' : '255,253,246,0.3'})`;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(cx + (rng() - 0.5) * R, cy + (rng() - 0.5) * R); g.closePath(); g.fill();
+  }
+  // Crease lines and a few strokes of type showing on the outside.
+  g.lineCap = 'round';
+  for (let i = 0; i < 14; i++) {
+    const [ax, ay] = inner[i % inner.length], p = pts[Math.floor(rng() * n)];
+    g.strokeStyle = `rgba(80,68,48,${(0.18 + rng() * 0.25).toFixed(2)})`;
+    g.lineWidth = px * 0.006;
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(p[0], p[1]); g.stroke();
+  }
+  g.strokeStyle = 'rgba(40,36,32,0.32)';
+  g.lineWidth = px * 0.012;
+  for (let i = 0; i < 5; i++) {
+    const x = cx + (rng() - 0.5) * R * 1.2, y = cy + (rng() - 0.5) * R * 1.2, a = (rng() - 0.5) * 1.6, l = R * (0.15 + rng() * 0.25);
+    g.setLineDash([px * 0.012, px * 0.01]);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+  g.restore();
+  return c;
+}
+
+// ── the reader ─────────────────────────────────────────────────────────
+
+/**
+ * Picks a document up and lets you read it through, sheet by sheet; a book opens to
+ * spreads and its pages turn. Everything you can do with the document is here too.
+ */
+class Reader {
+  constructor(app, files) {
+    this.app = app;
+    this.files = files;
+    this.isOpen = false;
+    this.titleEl = el('h3', { class: 'rd-title' });
+    this.whereEl = el('p', { class: 'rd-where' });
+    this.actionsEl = el('div', { class: 'rd-actions' });
+    this.stage = el('div', { class: 'rd-stage' });
+    this.prevBtn = el('button', { class: 'btn icon rd-turn', type: 'button', 'aria-label': 'Previous', onclick: () => this.go(-1) }, '‹');
+    this.nextBtn = el('button', { class: 'btn icon rd-turn', type: 'button', 'aria-label': 'Next', onclick: () => this.go(1) }, '›');
+    this.countEl = el('span', { class: 'rd-count', 'aria-live': 'polite' });
+    this.root = el('div', { class: 'reader', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Reader', hidden: true },
+      el('div', { class: 'rd-head' },
+        el('div', { class: 'rd-text' }, this.titleEl, this.whereEl),
+        this.actionsEl,
+        el('button', { class: 'btn icon', type: 'button', 'aria-label': 'Put it down (Esc)', onclick: () => this.close() }, '✕')),
+      this.stage,
+      el('div', { class: 'rd-foot' }, this.prevBtn, this.countEl, this.nextBtn));
+    files.root.append(this.root);
+    this.root.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); this.go(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); this.go(-1); }
+    });
+    addEventListener('resize', () => { if (this.isOpen) this.layout(); });
+  }
+
+  async open(entry, { sheet } = {}) {
+    const app = this.app;
+    this.entry = entry;
+    this.sheetOnly = sheet;
+    this.isOpen = true;
+    this.root.hidden = false;
+    this.titleEl.textContent = entry.title || 'Untitled';
+    this.whereEl.textContent = '';
+    this.actionsEl.replaceChildren();
+    this.stage.replaceChildren(el('p', { class: 'rd-loading', text: 'Picking it up…' }));
+    this.cache = new Map();
+    const doc = entry.id === app.doc.id ? app.doc : await app.store.loadDoc(entry.id).catch(() => null);
+    if (!this.isOpen || this.entry !== entry) return;
+    if (!doc) { this.stage.replaceChildren(el('p', { class: 'rd-loading', text: 'Couldn’t open that document.' })); return; }
+    this.doc = doc;
+    const S = doc === app.doc ? app.state : new Derivation(doc).state;
+    this.state = S;
+    this.pages = sheet != null ? [S.pages[sheet]].filter(Boolean) : livePages(S).map(({ pg }) => pg);
+    this.place = sheet != null ? 'bin' : placeOf(doc);
+    this.book = this.place === 'shelf' && doc.archive?.kind === 'book';
+    this.binder = this.place === 'shelf' && doc.archive?.kind === 'binder';
+    this.i = this.book ? -1 : 0; // a book starts closed
+    this.renderHead();
+    this.layout();
+    requestAnimationFrame(() => this.nextBtn.focus({ preventScroll: true }));
+  }
+
+  /** The same document again, after one of its sheets went in the bin: stay near where you were. */
+  async reopen() {
+    const entry = this.entry, i = this.i;
+    if (!entry) return;
+    await this.open(entry);
+    if (!this.pages?.length) { this.close(true); this.files.render(); return; }
+    this.i = clamp(i, this.book ? -1 : 0, this.pages.length - 1);
+    this.renderHead();
+    this.layout();
+  }
+
+  close(quiet) {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.root.hidden = true;
+    this.entry = this.doc = null;
+    this.stage.replaceChildren();
+    if (!quiet) this.files.body.querySelector('[data-id]')?.focus?.({ preventScroll: true });
+  }
+
+  renderHead() {
+    const app = this.app, d = this.doc, F = this.files, A = app.archive, id = d.id;
+    const a = d.archive || {};
+    const b = (label, fn, cls = '') => el('button', { class: `btn small ${cls}`, type: 'button', onclick: fn }, label);
+    const where = {
+      desk: d === app.doc ? 'In the machine' : 'On the desk',
+      cabinet: `In the filing cabinet, filed ${dayText(a.at)}`,
+      shelf: a.kind === 'book' ? `A book on the shelf, bound ${dayText(a.at)}` : `In a binder on the shelf, since ${dayText(a.at)}`,
+      tray: `Sealed ${dayText(a.env?.t)}${a.env?.to ? `, to ${a.env.to.split('\n')[0]}` : ''}`,
+      bin: this.sheetOnly != null ? 'A sheet in the bin' : 'In the bin, crumpled',
+    }[this.place];
+    this.whereEl.textContent = where;
+    const out = [];
+    const takeOut = (label) => b(label, async () => { F.close(); await A.takeOut(id); }, 'primary');
+    // The sheet you're looking at, or the lot.
+    const throwing = () => F.throwButtons(id, this.state, this.pages[this.i]?.idx ?? 0, b);
+    if (this.place === 'desk') {
+      if (d !== app.doc) out.push(takeOut('Put it in the machine'));
+      out.push(b('File it', () => F.put(id, 'cabinet')));
+      out.push(...throwing());
+    } else if (this.place === 'cabinet') {
+      out.push(takeOut('Take it out'));
+      out.push(b('Put it in a binder', () => F.binderDialog(d)));
+      out.push(...throwing());
+    } else if (this.place === 'tray') {
+      out.push(takeOut('Open the envelope'));
+      out.push(...throwing());
+    } else if (this.binder) {
+      out.push(takeOut('Take it out to type'));
+      out.push(b('Bind it as a book', async () => { if (await F.bindDialog(d)) this.close(true); }));
+      out.push(...throwing());
+    } else if (this.book) {
+      out.push(b('Make a copy to type on', async () => { F.close(); await app.duplicateDoc(id); }, 'primary'));
+      out.push(b('Save as a booklet PDF', () => this.booklet()));
+      out.push(b('Throw it away', () => F.put(id, 'bin'), 'danger'));
+    } else if (this.sheetOnly != null) {
+      out.push(b('Fish it out', async () => {
+        const back = { desk: 'on the desk', cabinet: 'in its folder', shelf: 'in its binder', tray: 'in its envelope' };
+        const place = await A.fishSheet(id, this.sheetOnly);
+        this.close(true);
+        F.render();
+        app.ui.toast(id === app.doc.id ? 'Fished out, crumpled. The iron on the tool rail flattens it.' : `Fished out and back ${back[place] || 'with the rest'}, crumpled`, { ms: 3600 });
+      }, 'primary'));
+    } else {
+      out.push(b('Fish it out', async () => { F.close(); await A.fishOut(id); app.ui.toast('Fished out, crumpled. The iron on the tool rail flattens it.', { ms: 3600 }); }, 'primary'));
+    }
+    this.actionsEl.replaceChildren(...out);
+  }
+
+  /** How many steps there are: sheets, or for a book the closed cover and then its spreads. */
+  get steps() { return this.book ? Math.floor(this.pages.length / 2) + 2 : this.pages.length; }
+
+  go(d) {
+    if (!this.pages) return;
+    const lo = this.book ? -1 : 0, hi = this.book ? this.steps - 2 : this.pages.length - 1;
+    const n = clamp(this.i + d, lo, hi);
+    if (n === this.i) return;
+    const from = this.i;
+    this.i = n;
+    this.app.audio.pageTurn?.();
+    if (this.book && !this.app.reducedMotion) this.turn(from, n);
+    else this.layout();
+  }
+
+  /** The size a page shows at, to fill the stage. */
+  fit(spread) {
+    const r = this.stage.getBoundingClientRect();
+    const pg = this.pages[0] || { w: 595, h: 842 };
+    const k = Math.min((r.height - 24) / pg.h, (r.width - 40) / (pg.w * (spread ? 2 : 1)));
+    return { k: Math.max(0.2, k), w: pg.w, h: pg.h };
+  }
+
+  /** A sheet drawn at the size it shows (cached). */
+  async pageCanvas(i, k) {
+    const pg = this.pages[i];
+    if (!pg) return null;
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const key = `${i}|${k.toFixed(3)}`;
+    if (this.cache.has(key)) return this.cache.get(key);
+    const p = PageSurface.renderFull(this.app.ink, pg, k * dpr, { bound: this.book }).then((c) => {
+      c.style.width = `${pg.w * k}px`; c.style.height = `${pg.h * k}px`;
+      c.className = 'rd-canvas';
+      return c;
+    });
+    this.cache.set(key, p);
+    return p;
+  }
+
+  sheetEl(i, k, side) {
+    const pg = this.pages[i];
+    const box = el('div', { class: `rd-page${side ? ` ${side}` : ''}` });
+    if (!pg) { box.classList.add('blank'); return box; }
+    box.style.width = `${pg.w * k}px`; box.style.height = `${pg.h * k}px`;
+    // Punched sheets let the desk show through: a dark board behind them, not a hole to nowhere.
+    box.classList.toggle('holed', isPunched(pg) && !this.book);
+    this.pageCanvas(i, k).then((c) => { if (c && this.isOpen) box.append(c.cloneNode ? cloneCanvas(c) : c); });
+    if (this.binder) {
+      // The rings, through the holes.
+      for (const h of holeCircles(pg)) {
+        const r = el('span', { class: 'rd-ring', 'aria-hidden': 'true' });
+        r.style.top = `${h.y * k}px`; r.style.left = `${(h.x - 4) * k}px`;
+        box.append(r);
+      }
+    }
+    return box;
+  }
+
+  layout() {
+    if (!this.pages) return;
+    const n = this.pages.length;
+    if (this.lastHeadI !== this.i && !this.book && this.sheetOnly == null) { this.lastHeadI = this.i; this.renderHead(); }
+    this.prevBtn.disabled = this.i <= (this.book ? -1 : 0);
+    this.nextBtn.disabled = this.i >= (this.book ? this.steps - 2 : n - 1);
+    if (this.book) return this.layoutBook();
+    const { k } = this.fit(false);
+    this.countEl.textContent = n > 1 ? `Sheet ${this.i + 1} of ${n}` : '1 sheet';
+    this.stage.replaceChildren(el('div', { class: `rd-spread${this.binder ? ' in-binder' : ''}` }, this.sheetEl(this.i, k)));
+  }
+
+  /** Spread s: 0 is the inside cover and page 1, then pages 2–3, 4–5… */
+  spreadPages(s) { return s === 0 ? [null, 0] : [s * 2 - 1, s * 2]; }
+
+  coverEl(k, pg) {
+    const C = COVERS[this.doc.archive?.cover] || COVERS.oxblood;
+    const cover = el('div', { class: 'rd-cover' },
+      el('span', { class: 'rd-label' }, el('span', { class: 'typed', text: this.doc.archive?.spine || this.doc.title || 'Untitled' })));
+    cover.style.width = `${pg.w * k}px`; cover.style.height = `${pg.h * k}px`;
+    cover.style.setProperty('--cloth', C.cloth);
+    return cover;
+  }
+
+  layoutBook() {
+    const { k, w, h } = this.fit(this.i >= 0);
+    const pg = { w, h };
+    if (this.i < 0) {
+      this.countEl.textContent = 'Cover';
+      this.stage.replaceChildren(el('div', { class: 'rd-spread book closed' }, this.coverEl(k, pg)));
+      return;
+    }
+    const [l, r] = this.spreadPages(this.i);
+    const n = this.pages.length;
+    this.countEl.textContent = l == null ? `Page 1 of ${n}` : r < n ? `Pages ${l + 1}–${r + 1} of ${n}` : `Page ${l + 1} of ${n}`;
+    const left = l == null ? el('div', { class: 'rd-page left endpaper' }) : this.sheetEl(l, k, 'left');
+    if (l == null) { left.style.width = `${w * k}px`; left.style.height = `${h * k}px`; }
+    const right = r < n ? this.sheetEl(r, k, 'right') : el('div', { class: 'rd-page right endpaper' });
+    if (r >= n) { right.style.width = `${w * k}px`; right.style.height = `${h * k}px`; }
+    const spread = el('div', { class: 'rd-spread book' }, left, right, el('span', { class: 'rd-gutter', 'aria-hidden': 'true' }));
+    spread.style.setProperty('--cloth', (COVERS[this.doc.archive?.cover] || COVERS.oxblood).cloth);
+    this.stage.replaceChildren(spread);
+  }
+
+  /** A leaf turns over the gutter, then the spread settles. */
+  turn(from, to) {
+    const fwd = to > from;
+    const spread = this.stage.querySelector('.rd-spread');
+    if (!spread || from < 0 || to < 0) { this.layout(); return; }
+    const { k, w, h } = this.fit(true);
+    const [fl, fr] = this.spreadPages(from), [tl, tr] = this.spreadPages(to);
+    const n = this.pages.length;
+    const face = (i, side) => {
+      if (i == null || i >= n) { const e = el('div', { class: `rd-page ${side} endpaper` }); e.style.width = `${w * k}px`; e.style.height = `${h * k}px`; return e; }
+      return this.sheetEl(i, k, side);
+    };
+    // Underneath: the far page of the new spread shows as the leaf lifts.
+    const under = fwd ? face(tr, 'right') : face(tl, 'left');
+    under.classList.add('under');
+    const leaf = el('div', { class: `rd-leaf ${fwd ? 'fwd' : 'back'}` }, el('div', { class: 'leaf-front' }, face(fwd ? fr : fl, fwd ? 'right' : 'left')), el('div', { class: 'leaf-back' }, face(fwd ? tl : tr, fwd ? 'left' : 'right')));
+    leaf.style.width = `${w * k}px`; leaf.style.height = `${h * k}px`;
+    spread.append(under, leaf);
+    spread.querySelector(fwd ? '.rd-page.right:not(.under)' : '.rd-page.left:not(.under)')?.classList.add('lifted');
+    leaf.getBoundingClientRect();
+    leaf.classList.add('go');
+    clearTimeout(this.turnT);
+    this.turnT = setTimeout(() => { if (this.isOpen) this.layout(); }, 620);
+  }
+
+  /** Printed as a booklet: sheets folded in half, two pages a side, in the order they'll be read. */
+  async booklet() {
+    const app = this.app, ex = app.exporter, pages = this.pages;
+    const n = Math.ceil(pages.length / 4) * 4;
+    const order = [];
+    for (let i = 0; i < n / 2; i += 2) order.push([n - 1 - i, i], [i + 1, n - 2 - i]);
+    const pg = pages[0], dpi = 2.2;
+    const items = order.map(([a, b]) => async () => {
+      const c = makeCanvas(Math.ceil(pg.w * 2 * dpi), Math.ceil(pg.h * dpi));
+      const g = c.getContext('2d');
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+      for (const [i, x] of [[a, 0], [b, pg.w * dpi]]) {
+        if (!pages[i]) continue;
+        const s = await PageSurface.renderFull(app.ink, pages[i], dpi, { bound: true });
+        g.drawImage(s, x, 0);
+      }
+      return { canvas: c, w: pg.w * 2, h: pg.h };
+    });
+    const name = (this.doc.archive?.spine || this.doc.title || 'Book').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+    await ex.run('Booklet', () => ex.savePdfPages(`${name} — booklet.pdf`, items, this.doc.title));
+  }
+}
+
+function cloneCanvas(c) {
+  const d = makeCanvas(c.width, c.height);
+  d.getContext('2d').drawImage(c, 0, 0);
+  d.style.cssText = c.style.cssText;
+  d.className = c.className;
+  return d;
+}

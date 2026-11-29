@@ -4,7 +4,7 @@
 
 import { makeCanvas, hashBytes, nextSlice } from '../util.js';
 import { paintPaper, paperBaseCss } from './paper.js';
-import { markBBox } from '../model.js';
+import { markBBox, isPunched } from '../model.js';
 import { PAPERS } from '../profiles.js';
 
 const TILE_PX = 1024;
@@ -59,7 +59,7 @@ export class PageSurface {
     const type = this.opts.carbon ? 'onion' : pg.paper;
     const onion = PAPERS[type]?.onion && !this.opts.carbon;
     // Onionskin is see-through and punched paper has holes: let the desk show behind them.
-    this.host.style.background = onion || PAPERS[type]?.holes ? 'transparent' : paperBaseCss(type);
+    this.host.style.background = onion || (!this.opts.carbon && isPunched(pg)) || PAPERS[type]?.holes ? 'transparent' : paperBaseCss(type);
     this.host.classList.toggle('onion', !!onion);
   }
 

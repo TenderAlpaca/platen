@@ -82,3 +82,37 @@ console.log('full rebuild equal', docText(D3.state) === docText(S()), D3.state.x
   if (sig(R2.state) !== sig(st())) fail('desk tools roundtrip differs');
   console.log('desk tools', process.exitCode ? 'FAILED' : 'ok');
 }
+// ── paper: folds, crumples, the iron, the punch ──
+{
+  const fail = (m) => { console.log('FAIL', m); process.exitCode = 1; };
+  const doc3 = createDoc({ id: 'paper', title: 'paper', machine: 'olivetti', seed: 9 });
+  const P = new Derivation(doc3);
+  const st = () => P.state;
+  let tt = 10;
+  const kinds = (i = 0) => st().pages[i].marks.filter((m) => ['cr', 'cm', 'ir', 'ph'].includes(m.k)).map((m) => m.k).join(',');
+  for (const ch of 'Dear Ann') P.append(ch === ' ' ? { t: tt++, k: 'space' } : { t: tt++, k: 'strike', ch, m: 'olivetti', ribbon: 'black', p: 1, seed: tt });
+  P.append({ t: tt++, k: 'fold', page: 0, n: 3, seed: 5 });
+  P.append({ t: tt++, k: 'fold', page: 0, n: 9, seed: 5 }); // not a fold anyone makes
+  if (kinds() !== 'cr') fail(`fold marks: ${kinds()}`);
+  // A second sheet, then crumple everything still in the document.
+  P.append({ t: tt++, k: 'sheetNew', paper: 'bond', size: 'A4' });
+  P.append({ t: tt++, k: 'strike', ch: 'x', m: 'olivetti', ribbon: 'black', p: 1, seed: 1 });
+  P.append({ t: tt++, k: 'crumple', page: -1, seed: 6 });
+  if (kinds(0) !== 'cr,cm' || kinds(1) !== 'cm') fail(`crumple all: ${kinds(0)} / ${kinds(1)}`);
+  if (st().pages[0].marks.find((m) => m.k === 'cm').seed === st().pages[1].marks.find((m) => m.k === 'cm').seed) fail('every sheet crumples its own way');
+  P.append({ t: tt++, k: 'iron', page: 1 });
+  P.append({ t: tt++, k: 'punch', page: 1, seed: 2 });
+  P.append({ t: tt++, k: 'punch', page: 1, seed: 3 }); // already punched
+  if (kinds(1) !== 'cm,ir,ph') fail(`iron/punch: ${kinds(1)}`);
+  // The paper doesn't come back with Ctrl+Z: undo takes the last letter instead.
+  P.append({ t: tt++, k: 'undo' });
+  if (kinds(1) !== 'cm,ir,ph' || st().pages[1].marks.some((m) => m.k === 's')) fail(`undo after paper: ${kinds(1)}`);
+  // Text is untouched by any of it.
+  if (docText(st()).split('\n')[0].trim() !== 'Dear Ann') fail(`paper text: ${JSON.stringify(docText(st()))}`);
+  // Encode/decode and a full rebuild give the same marks.
+  const rt3 = doc3.events.map((e) => decodeEvent(JSON.parse(JSON.stringify(encodeEvent(e)))));
+  const R3 = new Derivation({ ...doc3, events: rt3 });
+  const sig = (S) => S.pages.map((pg) => pg.marks.map((m) => [m.k, m.seed, m.n].join()).join('|')).join('#');
+  if (sig(R3.state) !== sig(st())) fail('paper roundtrip differs');
+  console.log('paper', process.exitCode ? 'FAILED' : 'ok');
+}

@@ -5,7 +5,8 @@
 import { mulberry32, clamp, makeCanvas } from '../util.js';
 import { MACHINES, machineById, fontSizeFor, isNative, decompose, INK_COLORS, PAPERS, propWidth } from '../profiles.js';
 import { paintPaper } from './paper.js';
-import { markBBox } from '../model.js';
+import { markBBox, PAPER_KINDS } from '../model.js';
+import { drawPaperMark, keepHolesClear, creasesUnder, creaseBands } from './fold.js';
 import { drawPropMark } from './marks.js';
 
 const PAD_PT = 2.4;
@@ -476,13 +477,17 @@ export class InkEngine {
 
   /** Draw any mark. `ctx` maps page points to device pixels. */
   drawMark(ctx, mk, pg, scale, opts = {}) {
+    // Folding, crumpling and punching happen to this sheet, not the carbon copy behind it.
+    // A bound book's binding covers the punch holes.
+    if (PAPER_KINDS.has(mk.k)) { if (!opts.carbon && !(opts.bound && mk.k === 'ph')) drawPaperMark(ctx, mk, pg); return; }
     // Coffee and pencil don't go through carbon paper.
-    if (mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') { if (!opts.carbon) drawPropMark(ctx, mk, scale); return; }
+    if (mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') { if (!opts.carbon) { drawPropMark(ctx, mk, scale); if (!opts.bound) keepHolesClear(ctx, pg, mk, markBBox(mk)); } return; }
     if (mk.k === 's') this.stampStrike(ctx, mk, pg, scale, opts);
     else if (opts.carbon) this.carbonSmudge(ctx, mk);
     else if (mk.k === 'f') this.stampFluid(ctx, mk, scale);
     else if (mk.k === 'l') this.stampLift(ctx, mk, pg, scale, opts);
     else if (mk.k === 'er') this.stampErase(ctx, mk, pg, scale, opts);
+    if (!opts.carbon && !opts.bound) keepHolesClear(ctx, pg, mk, markBBox(mk));
   }
 
   /** The letter's counters filled to `level` (0..1), in the sprite's ink. Cached per sprite and level step. */
@@ -537,6 +542,31 @@ export class InkEngine {
   }
 
   stampStrike(ctx, mk, pg, scale, opts = {}) {
+    if (!opts.carbon && opts.gapPass == null) {
+      // Struck across a crease: the ink skips the ridge, and prints thin either side of it.
+      const box = markBBox(mk);
+      const cr = creasesUnder(pg, mk, box);
+      if (cr) {
+        const soft = creaseBands(cr, 0.75, 0.32), core = creaseBands(cr, 0.32, 0.1);
+        ctx.save();
+        const p1 = new Path2D(); p1.rect(box.x, box.y, box.w, box.h); p1.addPath(soft);
+        ctx.clip(p1, 'evenodd');
+        this.stampStrike(ctx, mk, pg, scale, { ...opts, gapPass: 1 });
+        ctx.restore();
+        ctx.save();
+        const p2 = new Path2D(); p2.addPath(soft); p2.addPath(core);
+        ctx.clip(p2, 'evenodd');
+        this.stampStrike(ctx, mk, pg, scale, { ...opts, gapPass: 0.55 });
+        ctx.restore();
+        // Right on the ridge the ink only just touches: thin, not gone.
+        ctx.save();
+        ctx.clip(core);
+        this.stampStrike(ctx, mk, pg, scale, { ...opts, gapPass: 0.2 });
+        ctx.restore();
+        return;
+      }
+    }
+    const A = opts.gapPass ?? 1;
     const R = this.atlasRes(scale);
     const P = this.strikeParams(mk);
     const paper = PAPERS[pg.paper] || PAPERS.bond;
@@ -553,34 +583,34 @@ export class InkEngine {
       const pw = this.powderSprite(sp, this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0));
       const sx = -sp.ox / R, sy = -sp.oy / R, d = 0.18;
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = A * (0.5);
       for (const [ox, oy] of [[d, 0], [-d, 0], [0, d], [0, -d]]) ctx.drawImage(pw, sx + ox, sy + oy, w, h);
-      ctx.globalAlpha = 0.94;
+      ctx.globalAlpha = A * (0.94);
       ctx.drawImage(pw, sx, sy, w, h);
       ctx.restore();
       return;
     }
     ctx.globalCompositeOperation = 'multiply';
-    ctx.globalAlpha = P.density * (opts.carbon ? 0.82 : 1);
+    ctx.globalAlpha = A * (P.density * (opts.carbon ? 0.82 : 1));
     ctx.drawImage(sp.canvas, -sp.ox / R, -sp.oy / R, w, h);
     if (mk.cl > 0) {
       // Clogged type: the counters print as ink.
       const g = this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0);
       const cs = this.clogSprite(sp, g, mk.cl, color);
-      if (cs) { ctx.globalAlpha = Math.min(1, P.density * (opts.carbon ? 0.95 : 1.3)); ctx.drawImage(cs, -sp.ox / R, -sp.oy / R, w, h); }
+      if (cs) { ctx.globalAlpha = A * (Math.min(1, P.density * (opts.carbon ? 0.95 : 1.3))); ctx.drawImage(cs, -sp.ox / R, -sp.oy / R, w, h); }
     }
     if (mk.wet && mk.smear > 0 && !opts.carbon && filterSupported()) {
       // Brushed fluid is thick: a letter typed into it while wet bleeds into a grey cloud.
       ctx.filter = `blur(${(0.55 * mk.smear * scale).toFixed(2)}px)`;
-      ctx.globalAlpha = P.density * 0.55 * mk.smear;
+      ctx.globalAlpha = A * (P.density * 0.55 * mk.smear);
       ctx.drawImage(sp.canvas, -sp.ox / R + P.smearDir * 0.5, -sp.oy / R + 0.2, w * 1.04, h);
       ctx.filter = 'none';
     }
     if (mk.smear > 0 && !opts.carbon) {
       // Typing on wet correction fluid drags pigment sideways.
-      ctx.globalAlpha = P.density * 0.4 * mk.smear;
+      ctx.globalAlpha = A * (P.density * 0.4 * mk.smear);
       ctx.drawImage(sp.canvas, -sp.ox / R + P.smearDir * 0.9 * mk.smear, -sp.oy / R + 0.25, w * 1.08, h);
-      ctx.globalAlpha = 0.14 * mk.smear;
+      ctx.globalAlpha = A * (0.14 * mk.smear);
       ctx.fillStyle = '#6d6a63';
       ctx.beginPath();
       ctx.ellipse(mk.cpi ? 36 / mk.cpi : 3.6, -4, 4.4, 4.2, 0, 0, Math.PI * 2);

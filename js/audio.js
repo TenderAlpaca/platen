@@ -723,6 +723,44 @@ export class AudioEngine {
     this.hit(t, { src: 'tear', filters: [['bandpass', 950, 0.9, 3400]], peak: 0.9, attack: 0.005, dur: 0.6, curve: [1, 1, 1, 1, 0.9, 0.6, 0.2, 0], out: this.buses.carriage });
   }
 
+  /** A steam iron on paper: the hiss, and the sole sliding. */
+  hiss(durMs = 900) {
+    if (!this.canPlay(3)) return;
+    const t = this.at(0), d = durMs / 1000;
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'noise', filters: [['highpass', 3800, 0.7], ['lowpass', 9000, 0.7]], peak: 0.16, attack: 0.04, dur: d, curve: [0.2, 1, 0.8, 0.7, 0.5, 0.2, 0], out });
+    this.hit(t, { src: 'noise', filters: [['bandpass', 420, 0.8]], peak: 0.08, attack: 0.05, dur: d, curve: [0.4, 1, 1, 0.8, 0.5, 0], out });
+  }
+
+  /** A two-hole punch: the lever going down, the paper giving, the clack. */
+  punch() {
+    if (!this.canPlay(3)) return;
+    const t = this.at(0);
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'crumple', filters: [['highpass', 900, 0.7]], peak: 0.35, attack: 0.002, dur: 0.08, curve: [1, 0.8, 0], out });
+    this.hit(t + 0.07, { src: 'noise', filters: [['bandpass', 1300, 2]], peak: 0.5, attack: 0.0005, tau: 0.008, out });
+    this.hit(t + 0.07, { src: 'sine', freq: 190, freqTo: 120, glideTau: 0.02, peak: 0.25, attack: 0.001, tau: 0.03, out });
+    this.hit(t + 0.2, { src: 'noise', filters: [['bandpass', 2400, 3]], peak: 0.12, attack: 0.0005, tau: 0.006, out });
+  }
+
+  /** A filing cabinet drawer running on its rollers, and the stop. */
+  drawer(open = true) {
+    if (!this.canPlay(3)) return;
+    const t = this.at(0);
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'rattle', filters: [['bandpass', open ? 700 : 600, 0.8]], peak: 0.22, attack: 0.02, dur: 0.32, curve: [0.4, 1, 0.9, 0.6, 0], out });
+    this.hit(t, { src: 'noise', filters: [['lowpass', 500, 0.6]], peak: 0.14, attack: 0.02, dur: 0.32, curve: [0.5, 1, 0.8, 0], out });
+    this.hit(t + 0.3, { src: 'sine', freq: 150, freqTo: 90, glideTau: 0.02, peak: 0.3, attack: 0.001, tau: 0.04, out });
+    this.hit(t + 0.3, { src: 'noise', filters: [['bandpass', 1900, 4]], peak: 0.18, attack: 0.0005, tau: 0.01, out });
+  }
+
+  /** A page turned. */
+  pageTurn() {
+    if (!this.canPlay(2)) return;
+    const t = this.at(0);
+    this.hit(t, { src: 'tear', filters: [['bandpass', 1500, 0.7, 2600]], peak: 0.35, attack: 0.02, dur: 0.28, curve: [0.3, 1, 0.7, 0.3, 0], out: this.buses.carriage });
+  }
+
   /** Crumpling a sheet into a ball, a toss, and a soft landing in the bin. */
   crumple() {
     if (!this.canPlay(6)) return;

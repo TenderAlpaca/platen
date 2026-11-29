@@ -7,7 +7,7 @@
 // The envelope: fold the sheet in three, slide it in, seal it. The address is typed
 // on the machine in use, there's a postage stamp and a postmark with today's date.
 
-import { el, makeCanvas, mulberry32, hash32, clamp, debounce } from '../util.js';
+import { el, makeCanvas, mulberry32, hash32, clamp, debounce, randomSeed } from '../util.js';
 import { PageSurface } from '../render/page.js';
 import { paintPaper } from '../render/paper.js';
 import { pitchOf, cpiOf, livePages } from '../model.js';
@@ -198,13 +198,13 @@ export class Post {
   }
 
   /** The front of the envelope, address typed, stamped and postmarked. */
-  renderEnvelope(pg, scale, { to, from, town }) {
+  renderEnvelope(pg, scale, { to, from, town, seed: envSeed }) {
     const E = this.envSize(pg);
     const W = Math.ceil(E.w * scale), H = Math.ceil(E.h * scale);
     const c = makeCanvas(W, H);
     const g = c.getContext('2d');
     g.setTransform(scale, 0, 0, scale, 0, 0);
-    const seed = hash32(this.app.doc.seed || 1, 'envelope', to, from);
+    const seed = hash32(envSeed ?? (this.app.doc.seed || 1), 'envelope', to, from);
     const fake = { w: E.w, h: E.h, seed, paper: 'bond', marks: [] };
     paintPaper(g, fake, { x: 0, y: 0, w: E.w, h: E.h }, scale, 'bond');
     // The side flaps show faintly through the paper.
@@ -370,6 +370,8 @@ export class Post {
       t.addEventListener('input', () => { vals[key] = t.value; redraw(); });
       return el('label', { class: 'field' }, el('span', { text: label }), t);
     };
+    const pdfBox = el('input', { type: 'checkbox' });
+    pdfBox.checked = !!P.pdf;
     const townIn = el('input', { type: 'text', maxlength: '18', placeholder: 'Platen', 'aria-label': 'Town on the postmark' });
     townIn.value = vals.town;
     townIn.addEventListener('input', () => { vals.town = townIn.value; redraw(); });
@@ -380,23 +382,35 @@ export class Post {
         area('to', 'To', 4, 'Ada Lovelace\n12 St James’s Square\nLondon'),
         area('from', 'Return address', 2, ''),
         el('label', { class: 'field' }, el('span', { text: 'Town on the postmark' }), townIn)),
-      el('p', { class: 'dialog-text', text: `The sheet is folded in three for a ${E.name} envelope. The address is typed on the machine you’re using.` }));
+      el('p', { class: 'dialog-text', text: `Sealing folds the letter in three for a ${E.name} envelope and puts it in the letter tray, creases and all. The address is typed on the machine you’re using.` }),
+      el('label', { class: 'check' }, pdfBox, el('span', { text: 'Also save the letter in its envelope as a PDF' })));
     const v = await app.dialogs.modal({
       title: 'Put it in an envelope', body, wide: true,
-      buttons: [{ label: 'Cancel', value: null }, { label: 'Save the envelope as PNG', value: 'png' }, { label: 'Seal it and save as PDF', value: 'pdf', primary: true }],
+      buttons: [{ label: 'Cancel', value: null }, { label: 'Save the envelope as PNG', value: 'png' }, { label: 'Seal it', value: 'seal', primary: true }],
     });
     Object.assign(P, vals);
+    P.pdf = pdfBox.checked;
     app.savePrefs();
     if (!v) return;
     const ex = app.exporter;
+    if (v === 'png') {
+      await ex.run('Envelope', () => ex.savePng(`${ex.title()} — envelope.png`, this.renderEnvelope(pg, PNG_DPI, vals).canvas));
+      return;
+    }
     await this.seal(pg, vals);
-    await ex.run('Envelope', async () => {
-      if (v === 'png') { await ex.savePng(`${ex.title()} — envelope.png`, this.renderEnvelope(pg, PNG_DPI, vals).canvas); return; }
-      const sheets = livePages(app.state).map(({ pg: p }) => p);
-      const items = [async () => this.renderEnvelope(pg, PNG_DPI, vals),
-        ...sheets.map((p) => async () => ({ canvas: await PageSurface.renderFull(app.ink, p, PNG_DPI), w: p.w, h: p.h }))];
-      await ex.savePdfPages(`${ex.title()} — in an envelope.pdf`, items, app.doc.title);
-    });
+    // Folded in three: the creases stay on the letter.
+    app.append({ t: app.docT(), k: 'fold', page: -1, n: 3, seed: randomSeed() });
+    if (pdfBox.checked) {
+      await ex.run('Envelope', async () => {
+        const sheets = livePages(app.state).map(({ pg: p }) => p);
+        const items = [async () => this.renderEnvelope(pg, PNG_DPI, vals),
+          ...sheets.map((p) => async () => ({ canvas: await PageSurface.renderFull(app.ink, p, PNG_DPI), w: p.w, h: p.h }))];
+        await ex.savePdfPages(`${ex.title()} — in an envelope.pdf`, items, app.doc.title);
+      });
+    }
+    const id = app.doc.id;
+    await app.archive.seal(id, { ...vals, size: pg.size });
+    app.ui.toast('Sealed. It’s in the letter tray.', { action: 'Open the files', ms: 6000, onAction: () => app.files?.open('tray', id) });
   }
 
   /**
@@ -455,9 +469,11 @@ export class Post {
       flapB.style.visibility = 'visible';
       await run(flapB, [{ transform: 'rotateX(180deg)' }, { transform: 'rotateX(0deg)' }], 380);
       // Sealed: the envelope on its own turns over.
+      // (flapB carries its own visibility, so hiding its layer alone would leave it hanging.)
       flapA.style.transform = 'rotateX(0deg)';
+      flapA.style.backfaceVisibility = 'hidden';
       flapA.style.visibility = 'visible';
-      over.style.visibility = letter.style.visibility = 'hidden';
+      over.style.visibility = letter.style.visibility = flapB.style.visibility = 'hidden';
       await run(envBox, [{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(180deg)' }], 600);
       app.audio.stamp();
       await wait(700);

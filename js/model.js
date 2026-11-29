@@ -38,7 +38,8 @@ export const DEFAULT_SETTINGS = {
 // ── Encoding: compact tuples for storage ───────────────────────────────
 const KINDS = ['strike', 'space', 'back', 'return', 'tab', 'marginRelease', 'platen', 'moveTo', 'correct',
   'jam', 'unjam', 'machine', 'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'undo', 'config',
-  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact', 'fluid', 'erase', 'ctab', 'clean'];
+  'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact', 'fluid', 'erase', 'ctab', 'clean',
+  'fold', 'crumple', 'iron', 'punch'];
 /** Marks left by things on the desk: coffee rings and drops, a splash, inky thumbprints, a fountain-pen blot. */
 export const STAINS = ['ring', 'drop', 'splash', 'thumb', 'blot'];
 export const DRAW_TOOLS = ['pencil', 'pen'];
@@ -78,6 +79,9 @@ export function encodeEvent(e) {
     case 'redact': return [e.t, c, e.st, e.r.map(r10), e.seed >>> 0];
     case 'fluid': case 'erase': return [e.t, c, e.r.map(r10), e.seed >>> 0];
     case 'ctab': return [e.t, c, e.on ? 1 : 0];
+    case 'fold': return [e.t, c, e.page, e.n, e.seed >>> 0];
+    case 'crumple': case 'punch': return [e.t, c, e.page, e.seed >>> 0];
+    case 'iron': return [e.t, c, e.page];
     default: return [e.t, c];
   }
 }
@@ -115,6 +119,9 @@ export function decodeEvent(a) {
     case 'redact': return { t, k, st: a[2], r: (Array.isArray(a[3]) ? a[3] : []).map((v) => v / 10), seed: a[4] >>> 0 };
     case 'fluid': case 'erase': return { t, k, r: (Array.isArray(a[2]) ? a[2] : []).map((v) => v / 10), seed: a[3] >>> 0 };
     case 'ctab': return { t, k, on: !!a[2] };
+    case 'fold': return { t, k, page: a[2], n: a[3], seed: a[4] >>> 0 };
+    case 'crumple': case 'punch': return { t, k, page: a[2], seed: a[3] >>> 0 };
+    case 'iron': return { t, k, page: a[2] };
     default: return { t, k };
   }
 }
@@ -130,8 +137,21 @@ export function migrateDoc(doc) {
 const UNDOABLE = new Set(['strike', 'space', 'back', 'return', 'tab', 'platen', 'moveTo', 'correct', 'machine',
   'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact',
   'fluid', 'erase', 'clean']);
+/**
+ * What happened to the paper itself: folded (cr), crumpled (cm), ironed (ir), punched (ph).
+ * These are physical, so they can't be undone; a sheet keeps them for good.
+ */
+export const PAPER_KINDS = new Set(['cr', 'cm', 'ir', 'ph']);
 /** Marks that aren't type: they sit on the paper but never on a line of text. */
-const isPropMark = (mk) => mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd';
+const isPropMark = (mk) => mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd' || PAPER_KINDS.has(mk.k);
+/** Pages an event that names a page applies to: one sheet, or every sheet still in the document (-1). */
+function pagesFor(S, page) {
+  if (page === -1) return S.pages.filter((pg, i) => !S.discarded[i]);
+  const pg = S.pages[page];
+  return pg ? [pg] : [];
+}
+/** Has this sheet been punched (or come punched)? */
+export function isPunched(pg) { return !!PAPERS[pg.paper]?.holes || pg.marks.some((m) => m.k === 'ph'); }
 export const REDACT_STYLES = ['marker', 'tape'];
 
 /** A generous box around a stamp (any rotation), from its wording and size. */
@@ -525,6 +545,19 @@ export function step(S, ev, docSeed) {
     }
     case 'ctab': S.ctab = !!ev.on; fx.ctab = S.ctab; break;
     case 'clean': S.clog[S.m] = {}; fx.clean = true; break;
+    case 'fold': case 'crumple': case 'iron': case 'punch': {
+      const kind = { fold: 'cr', crumple: 'cm', iron: 'ir', punch: 'ph' }[ev.k];
+      const pages = pagesFor(S, ev.page).filter((pg) => ev.k !== 'punch' || !isPunched(pg));
+      if (!pages.length || (ev.k === 'fold' && !(ev.n >= 2 && ev.n <= 4))) { fx.noop = true; break; }
+      for (const pg of pages) {
+        const mark = { k: kind, i: pg.marks.length, t: ev.t, bb: { x: 0, y: 0, w: pg.w, h: pg.h } };
+        if (ev.k !== 'iron') mark.seed = hash32(ev.seed >>> 0, pg.idx);
+        if (ev.k === 'fold') mark.n = ev.n;
+        pg.marks.push(mark);
+      }
+      fx.paper = ev.k; fx.pages = pages.map((pg) => pg.idx);
+      break;
+    }
     case 'draw': {
       const pg = S.pages[S.page];
       const p = ev.pts;
@@ -923,7 +956,7 @@ export function countWords(text) {
 
 /** Bounding box of a mark in page points (generous: covers jitter, bleed and shadows). */
 export function markBBox(mk) {
-  if (mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') return mk.bb;
+  if (mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd' || PAPER_KINDS.has(mk.k)) return mk.bb;
   if (mk.k === 'st') {
     const e = mk.s === 'ring' ? mk.r * 1.08 + 10 : mk.s === 'splash' ? mk.r * 1.6 + 70 : mk.s === 'thumb' ? mk.r * 1.15 + 4
       : mk.s === 'blot' ? mk.r * 2.6 + 6 : mk.r * 3 + 6;

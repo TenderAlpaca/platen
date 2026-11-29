@@ -4,7 +4,7 @@
 //   to correct with — correction fluid, a correction tab, the typewriter eraser
 //   the office — black marker, redaction tape, rubber stamps
 //   for the machine — loupe, line gauge, type brush
-//   the coffee
+//   the coffee and the iron (for sheets fished out of the bin)
 //   to send it — ditto copies, an envelope
 // A tool's button puts it in your hand; pressing it again puts it down (so do
 // Esc and a click on the desk). The correction tab and the gauge are switched
@@ -39,6 +39,8 @@ const ICONS = {
   lessons: S('<circle cx="10" cy="11.4" r="6"/><path d="M10 11.4V8.2M8.3 2.8h3.4M10 2.8v2.6M15 6.3l1.3-1.3"/>'),
   brush: S('<path d="M3 8.6h9.4a1.4 1.4 0 0 1 1.4 1.4v.6H3z"/><path d="M13.8 9.6 17.4 8"/><path d="M4.2 10.6v4.6M6.2 10.6v4.6M8.2 10.6v4.6M10.2 10.6v4.6M12.2 10.6v4.6"/>'),
   mug: S('<path d="M3.8 8h10v5.3a3.4 3.4 0 0 1-3.4 3.4H7.2a3.4 3.4 0 0 1-3.4-3.4z"/><path d="M13.8 9.4h1.1a1.9 1.9 0 0 1 0 3.8h-1.1"/><path d="M7 2.8c-.7.9.7 1.6 0 2.7M10.6 2.8c-.7.9.7 1.6 0 2.7"/>'),
+  // A flat iron from the side: pointed sole, handle loop, a wisp of steam.
+  iron: S('<path d="M2.8 15.2h14a.8.8 0 0 0 .8-.8v-1.2c0-2.6-2-4.4-4.6-4.4H8.4c-2.6 0-4.6 2.4-5.6 6.4z"/><path d="M8.8 8.8V6.4a1 1 0 0 1 1-1h4.6a1 1 0 0 1 1 1v2.8"/><path d="M5.4 4.4c-.6.8.6 1.4 0 2.3"/>'),
   // A run of copies: sheets fanned off the drum.
   ditto: S('<path d="M7 4.6h8.4a1 1 0 0 1 1 1v10.8a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5.6a1 1 0 0 1 1-1z"/><path d="M3.6 14.6V3.6a1 1 0 0 1 1-1h8.2"/><path d="M8.4 8.2h5.6M8.4 10.6h5.6M8.4 13h3.4"/>'),
   envelope: S('<rect x="2.6" y="4.8" width="14.8" height="10.4" rx="1"/><path d="M2.8 5.4 10 11l7.2-5.6"/>'),
@@ -48,10 +50,10 @@ const GROUPS = [
   [['fluid', 'Correction fluid'], ['ctab', 'Correction tab'], ['eraser', 'Typewriter eraser']],
   [['marker', 'Black marker'], ['tape', 'Redaction tape'], ['stamp', 'Stamps']],
   [['loupe', 'Loupe'], ['gauge', 'Line gauge'], ['speedo', 'Speed gauge'], ['brush', 'Type brush']],
-  [['mug', 'Coffee']],
+  [['mug', 'Coffee'], ['iron', 'Iron']],
   [['lessons', 'Typing assignments'], ['ditto', 'Ditto copies'], ['envelope', 'Put it in an envelope']],
 ];
-const HELD = new Set(['pencil', 'pen', 'fluid', 'eraser', 'marker', 'tape', 'loupe', 'mug']);
+const HELD = new Set(['pencil', 'pen', 'fluid', 'eraser', 'marker', 'tape', 'loupe', 'mug', 'iron']);
 // On a phone the rail folds into one handle (a cup of pencils) and opens when you need it.
 const NARROW = matchMedia('(max-width: 600px)');
 const CUP = S('<path d="M5 9.4h10l-1.1 7.7a1 1 0 0 1-1 .9H7.1a1 1 0 0 1-1-.9z"/><path d="M8 9.4 6.6 3.2M10.8 9.4l.5-6.6M13.4 9.4l2.1-4.8"/>');

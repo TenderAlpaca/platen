@@ -18,6 +18,9 @@ export class TopBar {
     this.machineBtn = $('#tb-machine');
     this.machineName = $('#tb-machine .tb-label');
     this.soundBtn = $('#tb-sound');
+    this.filesBtn = $('#tb-files');
+    this.filesBtn.title = `Your files${keyHint('open')}`;
+    this.filesBtn.addEventListener('click', () => app.files.toggle('desk'));
     this.machineBtn.title = `Choose a machine${keyHint('machinePrev')}`;
     this.docBtn.addEventListener('click', () => app.menu?.open('documents'));
     this.machineBtn.addEventListener('click', () => app.menu?.open('machine'));
@@ -34,7 +37,7 @@ export class TopBar {
     this.saveEl.dataset.state = s.state;
     this.docBtn.title = s.state === 'unavailable'
       ? 'This browser can’t store documents here, so your work isn’t saved. Export it from the menu.'
-      : `Documents${keyHint('open')}`;
+      : 'Documents';
   }
 
   refresh() {

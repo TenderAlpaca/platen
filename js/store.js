@@ -158,6 +158,7 @@ export class Store {
     const doc = migrateDoc({
       id: meta.id, title: meta.title, created: meta.created, updated: meta.updated, v: meta.v || SCHEMA_VERSION,
       seed: meta.seed >>> 0, settings: meta.settings, machine: meta.machine, base: meta.base || 3, events, thumb: meta.thumb || null,
+      archive: normArchive(meta.archive),
     });
     doc._saved = events.length;
     return doc;
@@ -182,10 +183,10 @@ export class Store {
         const meta = {
           id: doc.id, title: doc.title, created: doc.created, updated: doc.updated, v: doc.v, seed: doc.seed,
           settings: doc.settings, machine: doc.machine, base: doc.base || 3, eventCount: n, chunkCount,
-          pages: info.pages ?? 1, words: info.words ?? 0, thumb: doc.thumb || null,
+          pages: info.pages ?? 1, words: info.words ?? 0, thumb: doc.thumb || null, archive: normArchive(doc.archive),
         };
         await this.adapter.putMeta(doc.id, meta);
-        this.index.docs[doc.id] = { id: doc.id, title: doc.title, created: doc.created, updated: doc.updated, pages: meta.pages, words: meta.words, machine: doc.machine, chunkCount };
+        this.index.docs[doc.id] = { id: doc.id, title: doc.title, created: doc.created, updated: doc.updated, pages: meta.pages, words: meta.words, machine: doc.machine, chunkCount, archive: meta.archive };
         this.index.last = doc.id;
         if (info.cam) this.index.cam = info.cam;
         await this.adapter.putIndex(this.index);
@@ -222,6 +223,24 @@ export class Store {
 
   async getPrefs() { try { return (await withTimeout(this.adapter.getPrefs(), 4000, null)) || {}; } catch { return {}; } }
   savePrefs(p) { return this.enqueue(() => this.adapter.putPrefs(p).catch(() => {})); }
+}
+
+/**
+ * Where a document lives when it isn't in the machine, and what's been done to it:
+ * place (desk, cabinet, shelf, tray, bin), where it was before (from), binder or book,
+ * its cover, the envelope it's sealed in, and its sheets that are in the bin.
+ */
+const PLACES = ['desk', 'cabinet', 'shelf', 'tray', 'bin'];
+export function normArchive(a) {
+  if (!a || typeof a !== 'object') return null;
+  const out = { place: PLACES.includes(a.place) ? a.place : 'desk', at: Number.isFinite(a.at) ? a.at : 0 };
+  if (PLACES.includes(a.from)) out.from = a.from;
+  if (a.kind === 'binder' || a.kind === 'book') out.kind = a.kind;
+  if (typeof a.cover === 'string') out.cover = a.cover.slice(0, 20);
+  if (typeof a.spine === 'string') out.spine = a.spine.slice(0, 80);
+  if (a.env && typeof a.env === 'object') out.env = { to: String(a.env.to || '').slice(0, 400), from: String(a.env.from || '').slice(0, 400), town: String(a.env.town || '').slice(0, 18), size: String(a.env.size || 'A4').slice(0, 12), t: Number(a.env.t) || 0 };
+  if (Array.isArray(a.binned)) out.binned = a.binned.filter((b) => b && Number.isInteger(b.page) && b.page >= 0).slice(0, 500).map((b) => ({ page: b.page, t: Number(b.t) || 0 }));
+  return out;
 }
 
 function normIndex(v) {

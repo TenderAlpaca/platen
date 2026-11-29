@@ -3,6 +3,7 @@
 // and each row opens one page. Expert options sit behind "More" toggles.
 
 import { el, fmtDateTime, fmtDuration, hash32 } from '../util.js';
+import { placeOf } from '../features/archive.js';
 import { MACHINES, GROUPS, machineById, PAPERS, PAPER_SIZES, PRESET_NAMES, SAMPLE_TEXT, machineCharset, substituteFor, propWidth, capsOf, SPOOLS, DESKS } from '../profiles.js';
 import { BACKGROUNDS } from '../audio.js';
 import { LIGHT_MODES } from '../render/light.js';
@@ -32,6 +33,13 @@ const chevron = () => {
   s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); s.setAttribute('class', 'chev');
   s.innerHTML = '<path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>';
   return s;
+};
+
+const WHERE = {
+  cabinet: () => 'In the filing cabinet',
+  shelf: (d) => (d.archive?.kind === 'book' ? 'A book on the shelf' : 'In a binder on the shelf'),
+  tray: () => 'Sealed in the letter tray',
+  bin: () => 'In the bin',
 };
 
 export class Menu {
@@ -579,6 +587,7 @@ export class Menu {
         this.statsEl),
       el('div', { class: 'stack' },
         this.action('Replay your typing', 'Watch this document being typed again, with sound', () => { this.close(); app.replay.openPanel(); }, keyOf('replay')),
+        this.action('Your files', 'The desk, the filing cabinet, the shelf, the letter tray and the bin', () => { this.close(); app.files.open('desk'); }, keyOf('open')),
         this.action('New document', 'Starts a fresh stack of paper', () => app.newDocument(), keyOf('newDoc')),
         this.action('Start screen', 'Carry on, start something new, or go to typing class', () => { this.close(); app.start.show(); })),
       el('h3', { class: 'sub', text: 'All documents' }),
@@ -594,13 +603,14 @@ export class Menu {
 
   async renderDocs() {
     const app = this.app;
-    const docs = app.store.listDocs().filter((d) => d.id !== app.doc.id);
+    // What's in the bin is in the bin: fish it out from there.
+    const docs = app.store.listDocs().filter((d) => d.id !== app.doc.id && placeOf(d) !== 'bin');
     this.docList.replaceChildren(...(docs.length ? docs.map((d) => {
       const img = el('img', { class: 'dthumb', alt: '', width: '36', height: '51' });
       const actions = el('div', { class: 'dactions', hidden: true },
         this.button('Rename', () => app.renameDoc(d.id), 'small'),
         this.button('Duplicate', () => app.duplicateDoc(d.id), 'small'),
-        this.button('Delete', () => app.deleteDoc(d.id), 'small danger'));
+        this.button('Throw away', () => app.deleteDoc(d.id), 'small danger'));
       const more = el('button', { class: 'btn icon dmore', type: 'button', 'aria-label': `More for “${d.title || 'Untitled'}”`, 'aria-expanded': 'false',
         onclick: () => { actions.hidden = !actions.hidden; more.setAttribute('aria-expanded', String(!actions.hidden)); } }, '⋯');
       const li = el('li', { class: 'ditem' },
@@ -609,7 +619,7 @@ export class Menu {
             img,
             el('span', { class: 'dtext' },
               el('span', { class: 'dtitle', text: d.title || 'Untitled' }),
-              el('span', { class: 'dmeta', text: `${d.pages || 1} ${d.pages === 1 || !d.pages ? 'sheet' : 'sheets'}, ${(d.words || 0).toLocaleString('en-GB')} words, ${fmtDateTime(d.updated)}` }))),
+              el('span', { class: 'dmeta', text: `${placeOf(d) !== 'desk' ? `${WHERE[placeOf(d)](d)}. ` : ''}${d.pages || 1} ${d.pages === 1 || !d.pages ? 'sheet' : 'sheets'}, ${(d.words || 0).toLocaleString('en-GB')} words, ${fmtDateTime(d.updated)}` }))),
           more),
         actions);
       app.store.getMeta(d.id).then((meta) => {
@@ -618,6 +628,7 @@ export class Menu {
       });
       return li;
     }) : [el('li', { class: 'empty', text: 'This is your only document. New document starts another.' })]));
+    app.archive.changed(); // keep the files in step if they're open
   }
 
   refreshStats() {
