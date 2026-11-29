@@ -25,6 +25,22 @@ const ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="cu
 const ICON_DOWN = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
   <rect x="2.5" y="3.5" width="19" height="11" rx="2"/><path d="M6 7h.01M9 7h.01M12 7h.01M15 7h.01M18 7h.01M8 11h8"/><path d="M9 18l3 3 3-3"/></svg>`;
 
+const I = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const UNDO = I('<path d="M9 7 4.5 11.5 9 16"/><path d="M4.8 11.5H14a5 5 0 0 1 0 10h-2"/>');
+/** The keys a phone keyboard hasn't got: the ones a typewriter has (and undo). */
+const BAR = [
+  { id: 'undo', label: 'Undo', icon: UNDO, run: (app) => app.shortcut('undo') },
+  { gap: true },
+  { id: 'left', label: 'Carriage left', icon: I('<path d="M14.5 6 8.5 12l6 6"/>'), intent: { type: 'left' }, repeat: true },
+  { id: 'right', label: 'Carriage right', icon: I('<path d="M9.5 6l6 6-6 6"/>'), intent: { type: 'right' }, repeat: true },
+  { id: 'up', label: 'Roll the paper back half a line', icon: I('<path d="M6 14.5l6-6 6 6"/>'), intent: { type: 'up' }, repeat: true },
+  { id: 'down', label: 'Roll the paper on half a line', icon: I('<path d="M6 9.5l6 6 6-6"/>'), intent: { type: 'down' }, repeat: true },
+  { id: 'tab', label: 'Tab', icon: I('<path d="M4 12h13M12.5 7.5 17 12l-4.5 4.5M20 6.5v11"/>'), intent: { type: 'tab' } },
+  { gap: true },
+  { id: 'correct', label: 'White out the last letter', text: 'Letter', intent: { type: 'correct' } },
+  { id: 'correctWord', label: 'White out the last word', text: 'Word', intent: { type: 'correctWord' } },
+];
+
 export class TouchKeys {
   constructor(app) {
     this.app = app;
@@ -40,7 +56,12 @@ export class TouchKeys {
     // Down on the button keeps the field focused (the keyboard doesn't flicker shut first).
     this.btn.addEventListener('pointerdown', (e) => e.preventDefault());
     this.btn.addEventListener('click', () => (this.focused() && this.up ? this.close() : this.open()));
-    document.querySelector('#ui').append(this.btn);
+    // With the keyboard down (using the tools, say), undo still needs a button.
+    this.undoBtn = el('button', { id: 'kb-undo', class: 'tb', type: 'button', 'aria-label': 'Undo', title: 'Undo' });
+    this.undoBtn.innerHTML = UNDO;
+    this.undoBtn.addEventListener('click', () => app.shortcut('undo'));
+    this.bar = this.buildBar();
+    document.querySelector('#ui').append(this.btn, this.undoBtn, this.bar);
     document.body.classList.toggle('touch', this.touch);
     const trap = app.input.trap;
     trap.addEventListener('focus', () => this.sync());
@@ -55,6 +76,51 @@ export class TouchKeys {
   }
 
   focused() { return document.activeElement === this.app.input.trap; }
+
+  /** A press on b leaves the focus (and so the keyboard) where it is. */
+  holdFocus(b) {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+
+  /** If a key on the bar did take the focus after all, give it back while the finger's still on it. */
+  keepUp() { if (!this.focused()) this.open(); }
+
+  /**
+   * The row above the keyboard. Its buttons never take the focus (the keyboard stays up), and
+   * the carriage and platen keys repeat while held, like the real ones.
+   */
+  buildBar() {
+    const app = this.app;
+    const bar = el('div', { id: 'kb-bar', role: 'toolbar', 'aria-label': 'Typewriter keys' });
+    for (const k of BAR) {
+      if (k.gap) { bar.append(el('span', { class: 'kb-gap', 'aria-hidden': 'true' })); continue; }
+      const b = el('button', { class: `kb-key${k.text ? ' wide' : ''}`, type: 'button', 'aria-label': k.label, title: k.label });
+      b.innerHTML = (k.icon || '') + (k.text ? `<span>${k.text}</span>` : '');
+      const fire = () => { app.audio.ensure(); if (k.run) k.run(app); else app.onIntent({ ...k.intent }); };
+      let timer = 0;
+      const stop = () => { clearTimeout(timer); clearInterval(timer); timer = 0; b.classList.remove('down'); };
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); // keep the hidden field focused: the keyboard stays up
+        b.classList.add('down');
+        fire();
+        if (k.repeat) timer = setTimeout(() => { timer = setInterval(fire, 110); }, 420);
+      });
+      for (const ev of ['pointercancel', 'pointerleave']) b.addEventListener(ev, stop);
+      b.addEventListener('pointerup', () => { stop(); this.keepUp(); });
+      this.holdFocus(b);
+      // From the keyboard or a switch: a plain click.
+      b.addEventListener('click', (e) => { if (e.detail === 0) fire(); });
+      bar.append(b);
+    }
+    const hide = el('button', { class: 'kb-key kb-hide', type: 'button', 'aria-label': 'Hide the keyboard', title: 'Hide the keyboard' });
+    hide.innerHTML = ICON_DOWN;
+    hide.addEventListener('pointerdown', (e) => e.preventDefault());
+    hide.addEventListener('mousedown', (e) => e.preventDefault());
+    hide.addEventListener('click', () => this.close());
+    bar.append(hide);
+    return bar;
+  }
 
   /** From a tap: focus the hidden field so the keyboard opens, even if it was focused already. */
   open() {

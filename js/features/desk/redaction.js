@@ -33,8 +33,9 @@ export const RedactionTools = {
     const R = this.redact, pg = this.app.state.pages[this.app.state.page];
     const q = this.app.camera.screenToPage(x, y);
     R.b = { x: clamp(q.x, 0, pg.w), y: clamp(q.y, 0, pg.h) };
+    if (R.aim) R.a = R.b; // a finger still aiming: the word at the ring
     R.bars = this.redactBars(R.a, R.b);
-    R.sound?.move(Math.hypot(x - R.lx, y - R.ly) / Math.max(1, now - R.lt));
+    if (!R.aim) R.sound?.move(Math.hypot(x - R.lx, y - R.ly) / Math.max(1, now - R.lt));
     R.lx = x; R.ly = y; R.lt = now;
     this.ptr = { x, y };
     this.draw();
@@ -121,10 +122,14 @@ export const RedactionTools = {
   drawRedactPreview(c, R) {
     const cam = this.app.camera;
     c.save();
-    c.fillStyle = R.tool === 'tape' ? 'rgba(14,14,16,0.96)' : 'rgba(16,17,22,0.86)';
+    // Still aiming with a finger: a light tint, so you can read the word you're about to cover.
+    c.fillStyle = R.aim ? 'rgba(16,17,22,0.22)' : R.tool === 'tape' ? 'rgba(14,14,16,0.96)' : 'rgba(16,17,22,0.86)';
+    c.strokeStyle = 'rgba(16,17,22,0.75)';
+    c.lineWidth = 1.5;
     for (const [x0, y0, x1, y1] of R.bars) {
       const a = cam.pageToScreen(x0, y0), b = cam.pageToScreen(x1, y1);
       c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      if (R.aim) c.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     }
     c.restore();
   },
@@ -138,6 +143,7 @@ export const RedactionTools = {
     if (fade <= 0) return;
     const pv = stampPreview({ ...this.stampSpec, lines: resolveLines(this.stampSpec.lines), seed: this.nextStamp.seed }, Math.min(6, k * this.dpr));
     const w = pv.W * k, h = pv.H * k;
+    this.stampH = Math.max(w, h); // how far above a finger it rides
     c.save();
     c.translate(this.ptr.x, this.ptr.y);
     c.rotate(this.nextStamp.a);

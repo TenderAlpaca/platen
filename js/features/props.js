@@ -9,7 +9,7 @@
 // goes into the document like a keystroke, so it replays, exports and undoes.
 
 import { clamp } from '../util.js';
-import { HOT_MS, HELD_ANGLE, HAS_KEYBOARD, r1, isDesk, isCellTool, LOUPE_MAGS, seed } from './desk/shared.js';
+import { TAU, HOT_MS, HELD_ANGLE, HAS_KEYBOARD, r1, isDesk, isCellTool, LOUPE_MAGS, seed } from './desk/shared.js';
 import { IronTool } from './desk/iron.js';
 import { RedactionTools } from './desk/redaction.js';
 import { CorrectionTools } from './desk/correction.js';
@@ -17,6 +17,15 @@ import { LoupeTool } from './desk/loupe.js';
 import { MugTool } from './desk/mug.js';
 import { PenTools } from './desk/pens.js';
 export { stampDate } from './desk/shared.js';
+
+// On a touchscreen a tool works a little above the fingertip, at a ring you can see, so the finger
+// isn't covering the very spot it's working on. A quick tap still acts right under the finger.
+/** How far above the fingertip (CSS px), for the tools that don't say otherwise. */
+const LIFT = 64;
+/** Shorter than this and barely moved: a tap. */
+const TAP_MS = 300;
+/** Held this still for this long, the marker, tape, fluid or eraser starts a sweep from the ring. */
+const HOLD_MS = 320;
 
 export class Props {
   constructor(app) {
@@ -43,6 +52,8 @@ export class Props {
     this.hover = null;
     this.raf = 0;
     this.lastMugTap = 0;
+    this.aim = null;       // a finger on the desk with a tool in hand: where it pressed, how long ago
+    this.holdT = 0;
     this.stage.addEventListener('pointermove', (e) => this.onMove(e));
     this.stage.addEventListener('pointerup', (e) => this.onUp(e, false));
     this.stage.addEventListener('pointercancel', (e) => this.onUp(e, true));
@@ -123,11 +134,15 @@ export class Props {
   /** Called first on every press on the desk; true when a prop took it. */
   down(e) {
     if (!this.shown || this.app.loading || this.app.replay.open) return false;
-    const x = e.clientX, y = e.clientY;
+    const x = e.clientX, y = e.clientY, touch = e.pointerType === 'touch';
+    // A second finger while the first is working: ignore it.
+    if (touch && (this.aim || this.stroke || this.redact || this.paint || this.ironing)) { e.preventDefault(); return true; }
     if (this.held === 'mug') {
-      // Set it down where you press (a finger has no hover, so the mug comes to it).
       e.preventDefault();
       this.app.audio.ensure();
+      // A finger: the mug rides above it until you let go.
+      if (touch) { this.touchDown(e); return true; }
+      // Set it down where you press (a finger has no hover, so the mug comes to it).
       this.mug.x = x; this.mug.y = y;
       const p = this.pagePoint(x, y);
       if (p) this.setDown(this.cup, p, true); else this.putDown();
@@ -139,6 +154,7 @@ export class Props {
       const other = this.hit(x, y);
       if (other && other !== 'mug') { this.pickUp(other, x, y); return true; }
       if (other === 'mug' || (this.on && isDesk(this.held) && this.onTool(this.held, x, y))) { this.putDown(); if (other === 'mug') this.grabMug(e); return true; }
+      if (touch) return this.touchDown(e);
       if (this.held === 'loupe' && this.app.camera.screenToPage && this.onSheet(x, y)) {
         // A click changes the magnification.
         this.loupe.mag = (this.loupe.mag + 1) % LOUPE_MAGS.length;
@@ -172,6 +188,135 @@ export class Props {
 
   capture(e) { try { this.stage.setPointerCapture(e.pointerId); } catch { /* */ } }
 
+  // ── a finger ────────────────────────────────────────────────────────
+  /** How far above the fingertip the tool in hand works. Big things sit clear of the finger. */
+  liftFor(tool = this.held) {
+    if (tool === 'loupe') return Math.round(clamp(Math.min(innerWidth, innerHeight) * 0.3, 160, 260) / 2 + 26);
+    if (tool === 'mug') return Math.round((this.mug?.r || 40) * 1.05 + 26);
+    if (tool === 'stamp') return Math.max(LIFT, Math.round((this.stampH || 0) / 2 + 26));
+    return LIFT;
+  }
+
+  /** The event as if the finger were at the ring. The tools only read the position and the id. */
+  lifted(e) {
+    const up = this.liftFor();
+    return { pointerId: e.pointerId, pointerType: e.pointerType, clientX: e.clientX, clientY: e.clientY - up, buttons: e.buttons, preventDefault: () => e.preventDefault() };
+  }
+
+  /**
+   * A finger pressed with a tool in hand. Pens and the iron work from the ring at once; the
+   * marker, tape, fluid and eraser show what they'd take as you slide, and mark on release (hold
+   * still first to sweep across more); the stamp and the mug go down where you let go.
+   */
+  touchDown(e) {
+    const tool = this.held, L = this.lifted(e), x = L.clientX, y = L.clientY;
+    this.aim = { id: e.pointerId, tool, fx: e.clientX, fy: e.clientY, t0: performance.now(), moved: 0, sweep: false };
+    document.body.classList.add('aiming');
+    this.ptr = { x, y };
+    this.capture(e);
+    if (tool === 'mug') { this.mug.x = x; this.mug.y = y; if (this.cup) { this.cup.lx = x; this.cup.ly = y; this.cup.lt = performance.now(); } this.draw(); return true; }
+    if (tool === 'loupe') { this.renderLoupe(); this.draw(); return true; }
+    if (tool === 'iron') {
+      if (this.app.viewCarbon || !(this.onSheet(x, y) || this.onSheet(e.clientX, e.clientY))) { this.endAim(); this.putDown(); return true; }
+      this.startIron(L);
+      return true;
+    }
+    const p = this.pagePoint(x, y);
+    if (!p && !this.pagePoint(e.clientX, e.clientY)) { this.endAim(); this.putDown(); return true; }
+    if (tool === 'stamp') { this.draw(); return true; }
+    if (isDesk(tool)) { if (p) this.startStroke(L); else this.draw(); return true; } // the ring may still be above the sheet
+    const q = p || this.clampToPage(x, y);
+    if (tool === 'marker' || tool === 'tape') this.startRedact(L, q); else this.startPaint(L, q);
+    (this.redact || this.paint).aim = true;
+    this.armHold(x, y);
+    return true;
+  }
+
+  /** The point on the sheet nearest (x, y). */
+  clampToPage(x, y) {
+    const pg = this.app.state.pages[this.app.state.page], q = this.app.camera.screenToPage(x, y);
+    return { x: clamp(q.x, 0, pg.w), y: clamp(q.y, 0, pg.h) };
+  }
+
+  /** Held still at (x, y): when the time's up, the sweep starts from there. Moving starts the wait again. */
+  armHold(x, y) {
+    clearTimeout(this.holdT);
+    const A = this.aim;
+    if (!A) return;
+    A.hx = x; A.hy = y;
+    this.holdT = setTimeout(() => {
+      const o = this.redact || this.paint;
+      if (this.aim !== A || !o?.aim) return;
+      o.aim = false;
+      A.sweep = true;
+      o.a = o.b;
+      try { navigator.vibrate?.(8); } catch { /* */ }
+      this.app.audio.lever();
+      this.draw();
+    }, HOLD_MS);
+  }
+
+  endAim() {
+    this.aim = null;
+    clearTimeout(this.holdT);
+    document.body.classList.remove('aiming');
+  }
+
+  /** The finger lifted (or the browser took it back). */
+  touchUp(e, cancelled) {
+    const A = this.aim;
+    this.endAim();
+    const tap = !cancelled && !A.sweep && performance.now() - A.t0 < TAP_MS && A.moved < 10;
+    // A tap acts right under the finger: that's what you were looking at when you tapped.
+    const f = tap ? this.pagePoint(A.fx, A.fy) : null;
+    if (this.redact && this.redact.id === A.id) {
+      if (f) { this.redact.a = this.redact.b = f; this.redact.bars = this.redactBars(f, f); }
+      this.endRedact(cancelled);
+    } else if (this.paint && this.paint.id === A.id) {
+      if (f) { this.paint.a = this.paint.b = f; this.paint.spans = this.cellSpans(f, f); }
+      this.endPaint(cancelled);
+    } else if (this.ironing && this.ironing.id === A.id) this.endIron(cancelled);
+    else if (this.stroke && this.stroke.id === A.id) this.endStroke(cancelled);
+    else if (A.tool === 'stamp' && this.held === 'stamp' && !cancelled) {
+      const p = f || (this.ptr && this.pagePoint(this.ptr.x, this.ptr.y));
+      if (f) this.ptr = { x: A.fx, y: A.fy };
+      if (p) this.pressStamp(p);
+    } else if (A.tool === 'mug' && this.held === 'mug' && !cancelled) {
+      if (f) { this.mug.x = A.fx; this.mug.y = A.fy; }
+      const p = f || this.pagePoint(this.mug.x, this.mug.y);
+      if (p && this.cup) this.setDown(this.cup, p, true); else this.putDown();
+    } else if (A.tool === 'loupe' && this.held === 'loupe' && tap) {
+      this.loupe.mag = (this.loupe.mag + 1) % LOUPE_MAGS.length;
+      this.renderLoupe();
+    }
+    this.draw();
+  }
+
+  /** The ring the tool works at, and a faint line down to the finger holding it. */
+  drawAim(c) {
+    const A = this.aim, P = this.ptr;
+    if (!A || !P || A.tool === 'mug' || A.tool === 'loupe') return;
+    const s = this.s || 1, fx = A.lx ?? A.fx, fy = A.ly ?? A.fy;
+    const working = !!this.stroke || !!this.ironing || A.sweep;
+    c.save();
+    c.lineCap = 'round';
+    const d = Math.hypot(fx - P.x, fy - P.y);
+    if (d > 30) {
+      const ux = (fx - P.x) / d, uy = (fy - P.y) / d;
+      c.strokeStyle = 'rgba(255,248,236,0.35)';
+      c.lineWidth = 1.5;
+      c.setLineDash([2, 4]);
+      c.beginPath(); c.moveTo(P.x + ux * 14, P.y + uy * 14); c.lineTo(fx - ux * 22, fy - uy * 22); c.stroke();
+      c.setLineDash([]);
+    }
+    const r = (working ? 7 : 11) * Math.max(0.8, s);
+    for (const [w, col] of [[4, 'rgba(20,12,6,0.45)'], [1.8, working ? 'rgba(226,177,60,0.95)' : 'rgba(255,248,236,0.95)']]) {
+      c.strokeStyle = col; c.lineWidth = w;
+      c.beginPath(); c.arc(P.x, P.y, r, 0, TAU); c.stroke();
+    }
+    c.restore();
+  }
+
   grabMug(e) {
     const now = performance.now();
     if (now - this.lastMugTap < 360) {
@@ -201,7 +346,17 @@ export class Props {
     const click = HAS_KEYBOARD ? 'click' : 'tap';
     const off = id === 'mug' ? (HAS_KEYBOARD ? 'Esc puts it back.' : 'Tap the desk to put it back.')
       : HAS_KEYBOARD ? 'Esc or a click on the desk puts it down.' : 'Tap the desk to put it down.';
-    const what = id === 'stamp' ? `${HAS_KEYBOARD ? 'Click' : 'Tap'} the paper to stamp.`
+    const RING = 'it works at the ring above your finger.';
+    const what = !HAS_KEYBOARD ? {
+      stamp: 'Tap the paper to stamp, or press and slide to aim it first.',
+      marker: `Tap a word to black it out. Or press, hold still a moment, and drag across the text: ${RING}`,
+      fluid: `Tap a letter to paint it out. Or press, hold still a moment, and drag along a word: ${RING} Let it dry before you type on it.`,
+      eraser: `Tap a letter to rub it out. Or press, hold still a moment, and drag along a word: ${RING} A faint ghost stays.`,
+      mug: 'Slide it over the paper and let go to leave a ring. Rush it and it spills.',
+      loupe: 'Slide it over the paper: it floats above your finger. Tap to change the magnification.',
+      iron: 'Press it on a creased sheet and run it over the paper, or just tap. Each pass flattens it a little more; it never goes quite flat.',
+    }[id === 'tape' ? 'marker' : id] ?? 'Draw on the paper: the tip is at the ring above your finger.'
+      : id === 'stamp' ? 'Click the paper to stamp.'
       : id === 'marker' || id === 'tape' ? `Drag across the text to black it out, or ${click} a word.`
       : id === 'mug' ? `Set it down on the paper with a ${click} to leave a ring. Rush it and it spills.`
       : id === 'fluid' ? `${click[0].toUpperCase() + click.slice(1)} a letter or drag along a word to paint it out. Let it dry before you type on it.`
@@ -209,7 +364,7 @@ export class Props {
       : id === 'loupe' ? `Move it over the paper. ${HAS_KEYBOARD ? 'Click' : 'Tap'} to change the magnification.`
       : id === 'iron' ? `Press it on a creased sheet and run it over the paper, or just ${click}. Each pass flattens it a little more; it never goes quite flat.`
       : 'Draw on the paper.';
-    this.app.ui.hint(`${what} ${off}`, 'props', 4500);
+    this.app.ui.hint(`${what} ${off}`, 'props', HAS_KEYBOARD ? 4500 : 7000);
     this.layout();
     if (id === 'mug') {
       // Off the desk if it was there, into your hand.
@@ -224,6 +379,7 @@ export class Props {
   }
 
   putDown(quiet) {
+    if (this.aim) this.endAim();
     if (this.ironing) this.endIron(true);
     this.puffs = [];
     if (this.stroke) this.endStroke(true);
@@ -242,10 +398,20 @@ export class Props {
 
   onMove(e) {
     if (!this.shown) return;
+    const c = this.carry;
+    if (c && e.pointerId === c.id) { const now = performance.now(); this.carryTo(c, e.clientX - c.dx, e.clientY - c.dy, now, e.clientX, e.clientY); return; }
+    const A = this.aim;
+    if (A && e.pointerId === A.id) {
+      A.moved = Math.max(A.moved, Math.hypot(e.clientX - A.fx, e.clientY - A.fy));
+      A.lx = e.clientX; A.ly = e.clientY;
+      e = this.lifted(e);
+      const o = this.redact || this.paint;
+      if (o?.aim && Math.hypot(e.clientX - A.hx, e.clientY - A.hy) > 6) this.armHold(e.clientX, e.clientY);
+      // A pen whose ring started above the sheet starts writing when the ring gets onto it.
+      if (isDesk(A.tool) && !this.stroke && this.pagePoint(e.clientX, e.clientY)) { this.startStroke(e); return; }
+    } else if (e.pointerType === 'touch' && this.held) return; // some other finger (the desk being moved)
     const x = e.clientX, y = e.clientY, now = performance.now();
     if (this.held === 'mug' && this.cup) { this.ptr = { x, y }; this.carryTo(this.cup, x, y, now); return; }
-    const c = this.carry;
-    if (c && e.pointerId === c.id) { this.carryTo(c, x - c.dx, y - c.dy, now, x, y); return; }
     if (this.stroke && e.pointerId === this.stroke.id) { this.extend(x, y, now); return; }
     if (this.redact && e.pointerId === this.redact.id) { this.moveRedact(x, y, now); return; }
     if (this.paint && e.pointerId === this.paint.id) { this.movePaint(x, y, now); return; }
@@ -262,6 +428,7 @@ export class Props {
 
   onUp(e, cancelled) {
     if (!this.shown) return;
+    if (this.aim && e.pointerId === this.aim.id) { this.touchUp(e, cancelled); return; }
     if (this.redact && e.pointerId === this.redact.id) { this.endRedact(cancelled); return; }
     if (this.paint && e.pointerId === this.paint.id) { this.endPaint(cancelled); return; }
     if (this.ironing && e.pointerId === this.ironing.id) { this.endIron(cancelled); return; }
@@ -364,6 +531,7 @@ export class Props {
     }
     if (this.mug) this.drawMug(c, this.mug, !!this.carry || this.held === 'mug' || !!this.anim?.vanish, now);
     if (this.stroke) this.drawPreview(c, this.stroke);
+    if (this.aim) this.drawAim(c);
     if (this.redact) this.drawRedactPreview(c, this.redact);
     if (this.paint) this.drawPaintPreview(c, this.paint);
     if (this.held === 'stamp') this.drawHeldStamp(c, now);

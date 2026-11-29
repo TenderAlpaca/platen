@@ -69,9 +69,9 @@ export async function open(page, { click = true } = {}) {
 /** Run an expression in the page (a string of JS, or a function with one argument). */
 export const js = (page, expr, arg) => (typeof expr === 'string' ? page.evaluate(expr) : page.evaluate(expr, arg));
 
-/** Until the machine has finished typing and the sheet has finished drawing. */
+/** Until the machine has finished typing (the last type bar has landed) and the sheet has finished drawing. */
 export async function idle(page) {
-  await page.waitForFunction(() => !__platen.machine.isBusy() && !__platen.surface.busy, null, { timeout: 30_000 });
+  await page.waitForFunction(() => __platen.machine.isIdle() && !__platen.surface.busy, null, { timeout: 30_000 });
 }
 
 /** Type on the machine and wait until every key has landed in the document and been drawn. */

@@ -24,6 +24,7 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
   - The paper remembers what happens to it: sealing an envelope folds the letter in three, the bin crumples it, a binder punches it. Fish a sheet out of the bin and it comes back crumpled; the **iron** on the tool rail flattens it a little more with each pass, never all the way. Type struck across a crease breaks up.
   - A binder can come out for more typing and go back; **bound as a book** it gets a cloth cover, its pages turn, and it saves as a booklet PDF ready to fold.
   - Emptying the bin deletes for good, thrown-away sheets included: everything typed on them is wiped from their document's history.
+- **On a phone or tablet:** tap the paper or the keyboard button to type. A row of the machine's own keys sits above the on-screen keyboard: carriage left and right, the platen up and down (held, they repeat), tab, correct the last letter or word, and undo. The desk tools work at a ring just above your fingertip, so your finger isn't over what you're doing; a quick tap still acts right under it, and holding still for a moment before dragging runs the marker, tape, fluid or eraser along the text.
 - **Replay** of a whole document keystroke by keystroke, and **export** to PDF, PNG, plain text or a backup file.
 - **Paste to type:** Ctrl+V (⌘V on a Mac) types out pasted text at a set speed.
 
@@ -48,7 +49,7 @@ npm run test:unit                    # just the model tests (plain Node, quick)
 npm run test:browser                 # just the browser tests
 ```
 
-The model tests (`tests/*.test.mjs`) check the event log, the reducer and the marking of typing assignments. The browser tests (`tests/browser/*.spec.js`) use Playwright to drive the real app: typing and reloading, the start card, the desk tools, the paper (folds, crumples, the iron, the punch), the bin, your files, the copy holder, typing class, replay, and a phone-sized screen. Any error thrown in the page fails a test. GitHub Actions runs both on every push and pull request.
+The model tests (`tests/*.test.mjs`) check the event log, the reducer and the marking of typing assignments. The browser tests (`tests/browser/*.spec.js`) use Playwright to drive the real app: typing and reloading, the start card, the desk tools, the paper (folds, crumples, the iron, the punch), the bin, your files, the copy holder, typing class, replay, and a phone-sized screen (the keyboard, the keys above it, and the tools working above the finger). Any error thrown in the page fails a test. GitHub Actions runs both on every push and pull request.
 
 ## Publishing on GitHub Pages
 

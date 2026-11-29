@@ -20,8 +20,9 @@ export const CorrectionTools = {
     const P = this.paint, pg = this.app.state.pages[this.app.state.page];
     const q = this.app.camera.screenToPage(x, y);
     P.b = { x: clamp(q.x, 0, pg.w), y: clamp(q.y, 0, pg.h) };
+    if (P.aim) P.a = P.b; // a finger still aiming: the letter at the ring
     P.spans = this.cellSpans(P.a, P.b);
-    P.sound?.move(Math.hypot(x - P.lx, y - P.ly) / Math.max(1, now - P.lt));
+    if (!P.aim) P.sound?.move(Math.hypot(x - P.lx, y - P.ly) / Math.max(1, now - P.lt));
     P.lx = x; P.ly = y; P.lt = now;
     this.ptr = { x, y };
     this.draw();
@@ -92,7 +93,13 @@ export const CorrectionTools = {
     c.save();
     for (const [x0, x1, y] of P.spans) {
       const a = cam.pageToScreen(x0 - 0.5, y - 10.4), b = cam.pageToScreen(x1 + 0.5, y + 3.2);
-      if (P.tool === 'fluid') {
+      if (P.aim) {
+        // Still aiming with a finger: outline the letters it would take.
+        c.fillStyle = 'rgba(252,251,246,0.3)';
+        c.strokeStyle = 'rgba(40,34,28,0.7)';
+        c.lineWidth = 1.5;
+        c.beginPath(); c.roundRect(a.x, a.y, b.x - a.x, b.y - a.y, 3); c.fill(); c.stroke();
+      } else if (P.tool === 'fluid') {
         c.fillStyle = 'rgba(252,251,246,0.93)';
         c.beginPath(); c.roundRect(a.x, a.y, b.x - a.x, b.y - a.y, (b.y - a.y) * 0.4); c.fill();
       } else {

@@ -40,8 +40,8 @@ test('with the keyboard up the desk makes room and the type comes up to a readab
   const y = await js(page, () => __platen.camera.strikePoint().y);
   expect(y).toBeGreaterThan(470 * 0.6);
   expect(y).toBeLessThan(470);
-  // The hide button closes it, and everything goes back.
-  await page.locator('#kb-btn').tap();
+  // The hide key on the bar above the keyboard closes it, and everything goes back.
+  await page.locator('#kb-bar').getByRole('button', { name: 'Hide the keyboard' }).tap();
   await page.setViewportSize(FULL);
   await expect.poll(async () => (await state(page)).up).toBe(false);
   await expect.poll(async () => (await state(page)).zoom).toBeCloseTo(z0, 3);
