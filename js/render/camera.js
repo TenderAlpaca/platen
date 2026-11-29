@@ -48,9 +48,12 @@ export class Camera {
     this.moving = true;
   }
 
-  /** Fixed print point on screen: horizontally centred, ~58 % down the (visual) viewport. */
+  /**
+   * Fixed print point on screen: horizontally centred, ~58 % down the (visual) viewport. With a
+   * phone's keyboard up it sits lower, so more of what you've typed shows above it.
+   */
   strikePoint() {
-    return { x: this.vleft + this.vw / 2, y: this.vtop + this.vh * 0.58 };
+    return { x: this.vleft + this.vw / 2, y: this.vtop + this.vh * (this.app.touchKeys?.up ? 0.68 : 0.58) };
   }
 
   setPage(pg) { this.page = { w: pg.w, h: pg.h }; this.moving = true; }

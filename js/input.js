@@ -21,6 +21,10 @@ export class Input {
 
   focus() {
     if (this.app.ui?.modalOpen) return;
+    // On a touch screen focusing the field means the keyboard: the app only brings it back if you
+    // were typing (a tap on the paper or the keyboard button opens it, see TouchKeys).
+    const T = this.app.touchKeys;
+    if (T?.touch && !T.want) return;
     if (document.activeElement !== this.trap) {
       try { this.trap.focus({ preventScroll: true }); } catch { this.trap.focus(); }
     }
@@ -52,6 +56,11 @@ export class Input {
     s.addEventListener('pointerup', (e) => this.onPointerUp(e));
     s.addEventListener('pointercancel', (e) => this.onPointerUp(e, true));
     s.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+    // A tap on the paper opens the keyboard: from the click, the one event every phone lets a page
+    // open its keyboard from.
+    s.addEventListener('click', () => {
+      if (this.tapAt && performance.now() - this.tapAt < 800) { this.tapAt = 0; this.app.touchKeys?.open(); }
+    });
     // The right button moves the page: no browser menu on the desk, the paper or the chips over it.
     // Text fields keep theirs, for copy and paste.
     window.addEventListener('contextmenu', (e) => {
@@ -155,16 +164,22 @@ export class Input {
     this.trap.value = '';
   }
 
-  /** Emit what changed in the composition string since last time (Android types per character). */
+  /**
+   * Emit what changed in the composition string since last time (Android keyboards type a word as
+   * one composition, letter by letter). New letters on the end are typed; a letter or two taken
+   * off the end is backspace. Anything else is the keyboard rewriting the word (autocorrect, a
+   * suggestion tapped): a typewriter can't do that, so the paper keeps what was really typed.
+   */
   diffEmit(data) {
     const prev = this.comp.typed;
-    let i = 0;
-    while (i < prev.length && i < data.length && prev[i] === data[i]) i++;
-    for (let j = prev.length; j > i; j--) this.intent({ type: 'back' });
-    for (const ch of data.slice(i)) {
-      if (ch === '\n') this.intent({ type: 'enter' });
-      else if (ch === ' ') this.intent({ type: 'space' });
-      else this.intent({ type: 'char', ch });
+    if (data.startsWith(prev)) {
+      for (const ch of data.slice(prev.length)) {
+        if (ch === '\n') this.intent({ type: 'enter' });
+        else if (ch === ' ') this.intent({ type: 'space' });
+        else this.intent({ type: 'char', ch });
+      }
+    } else if (prev.startsWith(data) && prev.length - data.length <= 2) {
+      for (let j = prev.length; j > data.length; j--) this.intent({ type: 'back' });
     }
     this.comp.typed = data;
   }
@@ -181,6 +196,9 @@ export class Input {
     } else if (t === 'insertLineBreak' || t === 'insertParagraph') {
       e.preventDefault();
       this.intent({ type: 'enter' });
+    } else if (t === 'insertReplacementText') {
+      // A spelling correction from the keyboard: the paper keeps what was typed.
+      e.preventDefault();
     } else if (t === 'insertFromPaste') {
       // handled by the paste event
     }
@@ -234,7 +252,8 @@ export class Input {
       return;
     }
     if (this.drag) {
-      if (!this.drag.moved && Math.hypot(p.x - p.x0, p.y - p.y0) > (this.drag.pan ? 1 : 5)) {
+      // A finger wanders a little on a tap; a mouse doesn't.
+      if (!this.drag.moved && Math.hypot(p.x - p.x0, p.y - p.y0) > (this.drag.pan ? 1 : p.type === 'mouse' ? 5 : 12)) {
         this.drag.moved = true;
         // A grabbing hand while the right button moves the page (a tool in hand keeps its own look).
         if (this.drag.pan && !app.props.held) this.stage.style.cursor = 'grabbing';
@@ -254,7 +273,8 @@ export class Input {
     if (p.pan) return;
     if (!cancelled && !wasDrag) {
       if (this.pointers.size === 0) this.app.props.tap(p.x0, p.y0);
-      this.focus();
+      if (p.type === 'mouse' || !this.app.touchKeys?.touch) this.focus();
+      else this.tapAt = performance.now(); // the click that follows opens the keyboard
     }
   }
 

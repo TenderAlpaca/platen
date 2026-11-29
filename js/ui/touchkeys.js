@@ -1,0 +1,148 @@
+// Typing on a phone or tablet: the on-screen keyboard.
+//
+// A browser only opens the keyboard when a text field is focused inside a tap, and it can close
+// it again (Android's back gesture) while the field stays focused, after which focusing it does
+// nothing. So every way in here (a tap on the paper, the keyboard button, the start card) blurs
+// and refocuses the hidden field within the tap itself.
+//
+// While the keyboard is up it takes half the screen, so the desk makes room: the zoom bar, the
+// tool handle and the sheets tab step aside, the typing line sits lower so more of what you've
+// typed shows above it, and on a phone the type is brought up to a size you can read. All of it
+// goes back when the keyboard does.
+
+import { el } from '../util.js';
+import { pitchOf } from '../model.js';
+import { BASE_K } from '../render/camera.js';
+
+const TOUCH = () => matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(hover: hover)').matches);
+/** How much the visible height must drop for that to be a keyboard, not the browser's address bar. */
+const KB_MIN = 120;
+/** Letters this wide on screen while typing on a phone (CSS px). */
+const READ_PX = 11.5;
+
+const ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 9.5h.01M9 9.5h.01M12 9.5h.01M15 9.5h.01M18 9.5h.01M6.5 12.5h.01M9.5 12.5h.01M12.5 12.5h.01M15.5 12.5h.01M8 15.2h8"/></svg>`;
+const ICON_DOWN = `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="2.5" y="3.5" width="19" height="11" rx="2"/><path d="M6 7h.01M9 7h.01M12 7h.01M15 7h.01M18 7h.01M8 11h8"/><path d="M9 18l3 3 3-3"/></svg>`;
+
+export class TouchKeys {
+  constructor(app) {
+    this.app = app;
+    this.touch = TOUCH();
+    /** You're typing: the app may bring the keyboard back after a menu or a dialog. */
+    this.want = false;
+    /** The keyboard is actually taking up the screen. */
+    this.up = false;
+    this.baseline = 0;
+    this.width = 0;
+    this.btn = el('button', { id: 'kb-btn', class: 'tb', type: 'button', 'aria-label': 'Show the keyboard', 'aria-pressed': 'false' });
+    this.btn.innerHTML = ICON;
+    // Down on the button keeps the field focused (the keyboard doesn't flicker shut first).
+    this.btn.addEventListener('pointerdown', (e) => e.preventDefault());
+    this.btn.addEventListener('click', () => (this.focused() && this.up ? this.close() : this.open()));
+    document.querySelector('#ui').append(this.btn);
+    document.body.classList.toggle('touch', this.touch);
+    const trap = app.input.trap;
+    trap.addEventListener('focus', () => this.sync());
+    // Losing the field closes the keyboard: the desk takes its room back straight away.
+    trap.addEventListener('blur', () => { if (this.reopening) return; this.want = false; this.setUp(false); });
+    const vv = window.visualViewport;
+    const onVV = () => this.measure();
+    (vv || window).addEventListener('resize', onVV);
+    vv?.addEventListener('scroll', onVV);
+    addEventListener('orientationchange', () => { this.baseline = 0; setTimeout(onVV, 400); });
+    this.measure();
+  }
+
+  focused() { return document.activeElement === this.app.input.trap; }
+
+  /** From a tap: focus the hidden field so the keyboard opens, even if it was focused already. */
+  open() {
+    if (!this.touch) { this.app.input.focus(); return; }
+    const t = this.app.input.trap;
+    this.want = true;
+    // Already typing with the keyboard up: nothing to do (and no flicker).
+    if (this.focused() && this.up) return;
+    this.reopening = true;
+    if (this.focused()) t.blur();
+    try { t.focus({ preventScroll: true }); } catch { t.focus(); }
+    this.reopening = false;
+    this.sync();
+  }
+
+  close() {
+    this.want = false;
+    this.app.input.trap.blur();
+    this.sync();
+  }
+
+  /** How tall the screen is now, and whether that's the keyboard. */
+  measure() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : innerHeight, w = vv ? vv.width : innerWidth;
+    // iOS pans the page under a focused field; the desk is fixed, so put it back.
+    if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+    // A new width (turned the phone) starts a new baseline; otherwise the tallest we've seen.
+    if (Math.abs(w - this.width) > 40) { this.width = w; this.baseline = h; }
+    // The layout itself can shrink with the keyboard (Android resizes the page), so remember the tallest.
+    this.baseline = Math.max(this.baseline, h, this.focused() ? 0 : innerHeight);
+    const kb = this.touch && this.baseline - h > KB_MIN;
+    if (kb && !this.focused()) { this.setUp(false); return; }
+    if (this.up && !kb && this.focused()) {
+      // The keyboard went away but the field kept focus (Android's back gesture): let go of it,
+      // so the next tap opens the keyboard again.
+      this.want = false;
+      this.app.input.trap.blur();
+    }
+    this.setUp(kb && this.focused());
+    // Where the button sits: just above the keyboard.
+    const bottom = vv ? Math.max(0, innerHeight - (vv.offsetTop + vv.height)) : 0;
+    document.documentElement.style.setProperty('--kb-bottom', `${Math.round(bottom)}px`);
+    // And how much screen is left above it (the copy holder sizes itself to that).
+    document.documentElement.style.setProperty('--vis-h', `${Math.round(h)}px`);
+    if (this.up) { this.app.camera.resize(); this.placeLine(); }
+  }
+
+  sync() {
+    const f = this.focused() && this.touch;
+    document.body.classList.toggle('touch-typing', f);
+    this.btn.setAttribute('aria-pressed', String(f && this.up));
+    this.btn.setAttribute('aria-label', f && this.up ? 'Hide the keyboard' : 'Show the keyboard');
+    this.btn.innerHTML = f && this.up ? ICON_DOWN : ICON;
+    // Typing: an unpinned sheets panel gets out of the way.
+    if (f && this.app.pagestack?.visible && !this.app.pagestack.pinned) this.app.pagestack.hide();
+  }
+
+  setUp(up) {
+    if (up === this.up) { this.sync(); return; }
+    this.up = up;
+    document.body.classList.toggle('kb-up', up);
+    const app = this.app, cam = app.camera;
+    if (up) {
+      // On a phone, type you can read: about READ_PX a letter (unless you've zoomed yourself).
+      if (innerWidth < 700 && !cam.userZoomed) {
+        this.prevZoom = cam.zoom;
+        const k = READ_PX / pitchOf(app.state);
+        this.typingZoom = Math.max(cam.zoom, Math.min(k / BASE_K, cam.maxZoom));
+        cam.setZoom(this.typingZoom);
+      }
+    } else {
+      // Back to how it was, if you didn't change the zoom in the meantime.
+      if (this.prevZoom != null && Math.abs(cam.zoom - this.typingZoom) < 1e-3 && !cam.userZoomed) cam.setZoom(this.prevZoom);
+      this.prevZoom = null;
+      this.typingZoom = null;
+    }
+    cam.resize();
+    this.placeLine();
+    app.moveCamera?.({ moveMs: 160 });
+    cam.apply();
+    this.sync();
+  }
+
+  /** Hints and the line display sit by the typing line: with the keyboard up, that has moved. */
+  placeLine() {
+    const root = document.documentElement.style;
+    if (this.up) root.setProperty('--sy', `${Math.round(this.app.camera.strikePoint().y)}px`);
+    else root.removeProperty('--sy');
+  }
+}

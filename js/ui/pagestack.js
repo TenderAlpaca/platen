@@ -39,7 +39,9 @@ export class PageStack {
     this.cache = new Map();
     this.visible = false;
     this.pinned = false;
-    this.hot.addEventListener('mouseenter', () => this.show(true));
+    // Only a real pointer can hover: on a touch screen a tap sends a mouseenter too, and the
+    // sheets would pop open under your finger.
+    this.hot.addEventListener('mouseenter', () => { if (matchMedia('(hover: hover)').matches) this.show(true); });
     // The pull tab on the left edge: shows the sheets are there. Hover for a look, click to keep them open.
     this.tab = document.querySelector('#stack-tab');
     this.tabCount = this.tab.querySelector('.st-count');

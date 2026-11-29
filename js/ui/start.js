@@ -13,7 +13,7 @@ import { paintPaper } from '../render/paper.js';
 import { docText, countWords, livePages, cpiOf } from '../model.js';
 import { MACHINES, machineById, propWidth } from '../profiles.js';
 
-const W = 470;     // the card, in points: room for a 48-letter note at ten to the inch
+const WIDE = 470;  // the card, in points: room for a 48-letter note at ten to the inch
 const LEFT = 40;   // its left margin
 const LINE = 13;   // single spacing on the card
 
@@ -94,8 +94,21 @@ export class StartScreen {
     this.machineSel.value = m;
     this.skip.checked = !!app.prefs.skipStart;
     const cpi = cpiOf(S), p = 72 / cpi;
+    // On a phone the card is narrower, so its type shows at full size; long notes run onto a
+    // second line rather than being cut short.
+    const cssW = Math.min(640, innerWidth * 0.92);
+    const W = cssW < 420 ? Math.max(300, Math.round(cssW / 1.06)) : WIDE;
     const maxCols = Math.floor((W - LEFT * 2) / p);
     const fit = (t, n) => (t.length > n ? `${t.slice(0, Math.max(1, n - 3)).trimEnd()}...` : t);
+    const wrap = (t, n) => {
+      const out = [];
+      let cur = '';
+      for (const w of t.split(' ')) {
+        if (cur && (cur + ' ' + w).length > n) { out.push(cur); cur = w; } else cur = cur ? `${cur} ${w}` : w;
+      }
+      if (cur) out.push(cur);
+      return out.length > 2 ? [out[0], fit(out.slice(1).join(' '), n)] : out;
+    };
     // Lay out the lines in points.
     const rows = [];
     let y = 46;
@@ -108,16 +121,17 @@ export class StartScreen {
       rows.push({ text: `${i + 1}`, x: LEFT, y, color: 'black' });
       rows.push({ text: fit(it.line, maxCols - 4), x: LEFT + p * 4, y, color: 'black' });
       if (it.note) {
-        y += LINE;
         const red = prof.ink.colors.includes('red') ? 'red' : 'black';
-        rows.push({ text: fit(it.note, maxCols - 4), x: LEFT + p * 4, y, color: red });
+        for (const line of wrap(it.note, maxCols - 4)) {
+          y += LINE;
+          rows.push({ text: line, x: LEFT + p * 4, y, color: red });
+        }
       }
       blocks.push({ y0, y1: y + 5 });
       y += LINE * 2;
     });
     const H = y + 10;
     // Draw at the size the card is shown.
-    const cssW = Math.min(640, innerWidth * 0.92);
     const k = cssW / W, dpr = Math.min(window.devicePixelRatio || 1, 2), sc = k * dpr;
     const c = this.cv;
     c.width = Math.round(W * sc); c.height = Math.round(H * sc);
@@ -185,6 +199,8 @@ export class StartScreen {
     if (!this.open) return;
     const it = this.items[i];
     const app = this.app;
+    // Straight to typing: on a touch screen the keyboard has to open now, inside the tap.
+    if (it.id === 'resume' || it.id === 'new') app.touchKeys?.open();
     this.open = false;
     app.audio.ensure();
     app.audio.pageOut?.();
@@ -199,7 +215,7 @@ export class StartScreen {
     else if (it.id === 'open') app.files.open('desk');
     else if (!app.doc.events.some((e) => e.k === 'strike')) {
       const keyboard = matchMedia('(hover: hover) and (pointer: fine)').matches;
-      app.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper to start typing.', 'welcome', 5000);
+      app.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper, or the keyboard button, to type.', 'welcome', 5000);
     }
   }
 }

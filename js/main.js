@@ -38,6 +38,7 @@ import { Speedo } from './ui/speedo.js';
 import { Lessons } from './features/lessons.js';
 import { Archive } from './features/archive.js';
 import { Files } from './ui/files.js';
+import { TouchKeys } from './ui/touchkeys.js';
 import { StartScreen } from './ui/start.js';
 
 const $ = (s) => document.querySelector(s);
@@ -103,6 +104,7 @@ class App {
     this.deriv = new Derivation(this.doc);
     this.toggles = computeToggles(this.doc.settings);
     this.input = new Input(this, $('#trap'), $('#stage'));
+    this.touchKeys = new TouchKeys(this);
     this.autotype = new AutoType(this);
     this.replay = new Replay(this);
     this.pagestack = new PageStack(this);
@@ -186,7 +188,7 @@ class App {
     if (!this.prefs.skipStart) this.start.show();
     else if (!this.doc.events.some((e) => e.k === 'strike')) {
       const keyboard = matchMedia('(hover: hover) and (pointer: fine)').matches;
-      this.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper to start typing.', 'welcome', 5000);
+      this.hud.hint(keyboard ? 'Start typing. Esc opens the menu.' : 'Tap the paper, or the keyboard button, to type.', 'welcome', 5000);
     }
   }
 
@@ -247,7 +249,11 @@ class App {
     try { mq.addEventListener('change', on); } catch { /* */ }
   }
 
-  defaultZoom() { return innerWidth < 600 ? 0.8 : 1; }
+  defaultZoom() {
+    // Typing on a phone with its keyboard up: type you can read (see TouchKeys).
+    if (this.touchKeys?.up && this.touchKeys.typingZoom) return this.touchKeys.typingZoom;
+    return innerWidth < 600 ? 0.8 : 1;
+  }
 
   onResize() {
     this.camera.resize();

@@ -69,7 +69,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 #props{position:fixed;left:0;top:0;z-index:2;pointer-events:none}
 #hammer{position:fixed;left:0;top:0;z-index:3;pointer-events:none}
 #marker{position:fixed;left:0;top:0;z-index:4;width:1px;height:6px;background:#000;opacity:.25;pointer-events:none}
-#trap{position:fixed;left:50%;top:58%;width:2px;height:2px;padding:0;border:0;opacity:0;resize:none;font-size:16px;z-index:0;color:transparent;background:transparent;caret-color:transparent}
+#trap{position:fixed;left:50%;top:64px;width:2px;height:2px;padding:0;border:0;opacity:0;resize:none;font-size:16px;z-index:0;color:transparent;background:transparent;caret-color:transparent}
 
 /* ── ui ── */
 #ui{position:fixed;inset:0;z-index:10;pointer-events:none}
@@ -909,6 +909,20 @@ body.files-open #topbar,body.files-open #rail,body.files-open #stack-tab,body.fi
   .rd-actions{order:3;flex-basis:100%;justify-content:flex-start}
 }
 @media (prefers-reduced-motion:reduce){.rd-leaf{transition:none}.folder,.spine,.loose-sheet,.tray-env,.ball{transition:none}}
+
+/* ── Typing on a touch screen ─────────────────────────────────────────── */
+#kb-btn{display:none}
+body.touch #kb-btn{display:grid;place-items:center;position:fixed;left:max(12px,env(safe-area-inset-left));bottom:calc(max(12px,env(safe-area-inset-bottom)) + var(--kb-bottom,0px));
+  z-index:16;width:52px;height:52px;padding:0;border-radius:50%;transition:bottom .2s,opacity .3s}
+#kb-btn svg{width:26px;height:26px}
+body.touch-typing #kb-btn{background:rgba(226,177,60,.18);border-color:rgba(226,177,60,.5)}
+body.kb-up #kb-btn{bottom:calc(10px + var(--kb-bottom,0px))}
+body.start-open #kb-btn,body.files-open #kb-btn,body.menu-open #kb-btn,body.replaying #kb-btn{display:none}
+/* The keyboard takes half the screen: the desk makes room. */
+body.kb-up #zoombar,body.kb-up #stack-tab,body.kb-up #rail,body.kb-up #kh-btn,body.kb-up #railcard,body.kb-up #brushcard{opacity:0;pointer-events:none;transition:opacity .2s}
+/* The copy holder keeps to the top of what's left, clear of the typing line. */
+body.kb-up #holder{top:58px!important;bottom:auto!important;height:calc((var(--vis-h,470px) - 58px) * 0.4)!important;min-height:0}
+body.kb-up .holder-foot{display:none}
 </style>
 </head>
 <body>
