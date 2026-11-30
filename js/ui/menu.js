@@ -371,6 +371,15 @@ export class Menu {
     });
     this.refreshers.push(() => { if (document.activeElement !== tabList) tabList.value = s().tabs.slice(0, 12).join(', '); });
 
+    // A backing sheet: a spare sheet behind the paper. Everything typed presses into it.
+    const backing = this.switchCtl('A backing sheet behind the paper', () => app.state.backingAt != null,
+      (v) => { if (v !== (app.state.backingAt != null)) { app.append({ t: app.docT(), k: 'backingNew', on: v }); this.refresh(); } },
+      'Typists kept a spare sheet behind the one they typed on, to save the roller. Every letter presses into it, sheet after sheet: hold it up to the light, or take it out and rub it with a pencil.');
+    const backingBtns = el('div', { class: 'btnrow' },
+      this.button('Hold it up to the light', () => { this.close(); app.window.open({ subject: 'backing' }); }),
+      this.button('Take it out', () => { this.close(); app.takeOutBacking(); }),
+      this.button('Put in a fresh one', () => { app.append({ t: app.docT(), k: 'backingNew', on: true }); app.ui.toast('A fresh backing sheet, behind the paper', { ms: 2200 }); }));
+    this.refreshers.push(() => { backingBtns.hidden = app.state.backingAt == null; });
     return this.makePage('paper',
       types, sizes, spacing,
       el('div', { class: 'stack' },
@@ -379,7 +388,10 @@ export class Menu {
       el('h3', { class: 'sub', text: 'Ribbon' }),
       color, halfWrap,
       el('div', { class: 'ctl' }, el('div', { class: 'ctl-label', text: 'Ink left' }), meter, lvl),
-      el('div', { class: 'btnrow' }, this.button('Fit a new ribbon', () => app.onIntent({ type: 'ribbonNew' }))),
+      el('div', { class: 'btnrow' }, this.button('Fit a new ribbon', () => app.onIntent({ type: 'ribbonNew' })),
+        this.button('Hold it up to the light', () => { this.close(); app.window.open({ subject: 'ribbon' }); })),
+      el('h3', { class: 'sub', text: 'Backing sheet' }),
+      backing, backingBtns,
       this.more('Carbon copy, margins and tabs',
         carbon, ccolWrap,
         el('div', { class: 'ctl' }, el('div', { class: 'ctl-label', text: 'Margins' }), margins),

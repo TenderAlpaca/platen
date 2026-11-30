@@ -39,10 +39,11 @@ export const DEFAULT_SETTINGS = {
 const KINDS = ['strike', 'space', 'back', 'return', 'tab', 'marginRelease', 'platen', 'moveTo', 'correct',
   'jam', 'unjam', 'machine', 'ribbonNew', 'ribbonColor', 'sheetNew', 'sheetReinsert', 'undo', 'config',
   'sheetDiscard', 'sheetRestore', 'shuttle', 'stain', 'draw', 'stamp', 'redact', 'fluid', 'erase', 'ctab', 'clean',
-  'fold', 'crumple', 'iron', 'punch'];
+  'fold', 'crumple', 'iron', 'punch', 'burn', 'backingNew', 'backingOut'];
 /** Marks left by things on the desk: coffee rings and drops, a splash, inky thumbprints, a fountain-pen blot. */
 export const STAINS = ['ring', 'drop', 'splash', 'thumb', 'blot'];
-export const DRAW_TOOLS = ['pencil', 'pen'];
+/** 'side': the pencil held flat, shading with the side of the lead (it skips the dents: a rubbing). */
+export const DRAW_TOOLS = ['pencil', 'pen', 'side'];
 const r10 = (v) => Math.round(v * 10);
 const KIND_CODE = Object.fromEntries(KINDS.map((k, i) => [k, i]));
 const RIBBON_CODE = Object.fromEntries(RIBBONS.map((c, i) => [c, i]));
@@ -80,7 +81,9 @@ export function encodeEvent(e) {
     case 'fluid': case 'erase': return [e.t, c, e.r.map(r10), e.seed >>> 0];
     case 'ctab': return [e.t, c, e.on ? 1 : 0];
     case 'fold': return [e.t, c, e.page, e.n, e.seed >>> 0];
-    case 'crumple': case 'punch': return [e.t, c, e.page, e.seed >>> 0];
+    case 'crumple': case 'punch': case 'burn': return [e.t, c, e.page, e.seed >>> 0];
+    case 'backingNew': return [e.t, c, e.on === false ? 0 : 1];
+    case 'backingOut': return [e.t, c, e.size || 'A4'];
     case 'iron': return [e.t, c, e.page];
     default: return [e.t, c];
   }
@@ -120,7 +123,9 @@ export function decodeEvent(a) {
     case 'fluid': case 'erase': return { t, k, r: (Array.isArray(a[2]) ? a[2] : []).map((v) => v / 10), seed: a[3] >>> 0 };
     case 'ctab': return { t, k, on: !!a[2] };
     case 'fold': return { t, k, page: a[2], n: a[3], seed: a[4] >>> 0 };
-    case 'crumple': case 'punch': return { t, k, page: a[2], seed: a[3] >>> 0 };
+    case 'crumple': case 'punch': case 'burn': return { t, k, page: a[2], seed: a[3] >>> 0 };
+    case 'backingNew': return { t, k, on: a[2] !== 0 };
+    case 'backingOut': return { t, k, size: a[2] };
     case 'iron': return { t, k, page: a[2] };
     default: return { t, k };
   }
@@ -197,6 +202,7 @@ function initState() {
     cfg: { margins: { ...DEFAULT_SETTINGS.margins }, lineSpacing: 1, tabs: [...DEFAULT_SETTINGS.tabs], imp: 0.8, wear: 'gentle' },
     bellRung: false, mr: false, jammed: false, lastT: 0, discarded: {}, face: 0, lst: 0,
     lash: null, far: 0, ctab: false, clog: {},
+    burnt: {}, ribbonAt: {}, backingAt: null, // no backing sheet unless one's put in
     stats: { strikes: 0, corrections: 0, jams: 0, undos: 0 },
   };
 }
@@ -208,6 +214,7 @@ function cloneScalar(S) {
     bellRung: S.bellRung, mr: S.mr, jammed: S.jammed, lastT: S.lastT, stats: { ...S.stats }, discarded: { ...S.discarded },
     face: S.face, lst: S.lst, lash: S.lash ? { ...S.lash } : null, far: S.far,
     ctab: S.ctab, clog: Object.fromEntries(Object.entries(S.clog || {}).map(([m, c]) => [m, { ...c }])),
+    burnt: { ...S.burnt }, ribbonAt: { ...S.ribbonAt }, backingAt: S.backingAt,
   };
 }
 
@@ -564,7 +571,7 @@ export function step(S, ev, docSeed) {
       if (!pg || !DRAW_TOOLS.includes(ev.tool) || !Array.isArray(p) || p.length < 2 || p.length % 2) { fx.noop = true; break; }
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (let i = 0; i < p.length; i += 2) { x0 = Math.min(x0, p[i]); x1 = Math.max(x1, p[i]); y0 = Math.min(y0, p[i + 1]); y1 = Math.max(y1, p[i + 1]); }
-      const pad = 4;
+      const pad = ev.tool === 'side' ? 6 : 4;
       const mark = { k: 'd', i: pg.marks.length, tool: ev.tool, pts: p, x: p[0], y: p[1], seed: hash32(ev.t, p.length, 'draw'), t: ev.t,
         bb: { x: x0 - pad, y: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 } };
       pg.marks.push(mark);
@@ -660,6 +667,7 @@ export function step(S, ev, docSeed) {
       // A fresh ribbon, optionally in another colour.
       if (ev.c && ev.c !== 'red' && RIBBONS.includes(ev.c)) { S.spool[S.m] = ev.c; S.ribbon = ev.c; }
       S.ink[S.m] = 1;
+      S.ribbonAt[S.m] = ev.t; // what's on the ribbon now starts here
       fx.ribbon = true;
       break;
     }
@@ -682,6 +690,47 @@ export function step(S, ev, docSeed) {
       S.page = ev.page; S.y0 = pg.y0; S.half = ev.halfLine; S.x = leftX(S); S.bellRung = false; S.mr = false;
       S.lash = null; S.far = lineFar(S);
       fx.reinsert = ev.page; fx.page = ev.page;
+      break;
+    }
+    case 'backingNew': {
+      // A fresh backing sheet behind the paper (what was pressed into the old one goes with it), or none.
+      S.backingAt = ev.on === false ? null : ev.t;
+      fx.backing = true;
+      break;
+    }
+    case 'backingOut': {
+      // The backing sheet taken out and put in the machine to look at: everything typed since it went
+      // in is pressed into it, sheet over sheet. A fresh one goes in behind.
+      if (S.backingAt == null) { fx.noop = true; break; }
+      const impressed = backingLetters(S);
+      const idx = S.pages.length;
+      const pg = makePage(S, { paper: 'bond', size: ev.size }, idx, docSeed);
+      Object.defineProperty(pg, 'impressed', { value: impressed, writable: true, configurable: true, enumerable: false });
+      S.pages.push(pg);
+      S.page = idx; S.y0 = pg.y0; S.half = 0; S.x = leftX(S); S.bellRung = false; S.mr = false;
+      S.lash = null; S.far = S.x;
+      S.backingAt = ev.t;
+      fx.newSheet = idx; fx.page = idx; fx.backing = true;
+      break;
+    }
+    case 'burn': {
+      // Burnt: the sheet is gone (out of the document, and not in the bin). What it pressed into the
+      // backing sheet stays there, and the ribbon still has every letter.
+      if (!S.pages[ev.page] || S.burnt[ev.page]) { fx.noop = true; break; }
+      S.burnt[ev.page] = true;
+      fx.burnt = ev.page;
+      if (S.discarded[ev.page]) break; // it was in the bin
+      S.discarded[ev.page] = true;
+      fx.discard = ev.page;
+      if (ev.page === S.page) {
+        const idx = S.pages.length;
+        const prev = S.pages[ev.page];
+        const pg = makePage(S, { paper: prev.paper, size: prev.size }, idx, docSeed);
+        S.pages.push(pg);
+        S.page = idx; S.y0 = pg.y0; S.half = 0; S.x = leftX(S); S.bellRung = false; S.mr = false;
+        S.lash = null; S.far = S.x;
+        fx.newSheet = idx; fx.page = idx;
+      }
       break;
     }
     case 'sheetDiscard': {
@@ -713,7 +762,7 @@ export function step(S, ev, docSeed) {
       break;
     }
     case 'sheetRestore': {
-      if (!S.discarded[ev.page]) { fx.noop = true; break; }
+      if (!S.discarded[ev.page] || S.burnt[ev.page]) { fx.noop = true; break; }
       delete S.discarded[ev.page];
       fx.restore = ev.page;
       break;
@@ -966,6 +1015,41 @@ export function pageText(pg, leftMarginPt = 0) {
 }
 
 /** Sheets that haven't been trashed, with their display number (1-based). */
+/** Letters struck on a sheet (type that pressed into it), blanked ones aside. */
+const pressed = (pg) => (pg?.marks || []).filter((m) => (m.k === 's' || m.k === 'l') && m.ch && m.ch.trim());
+
+/**
+ * The dents in a sheet: its own letters, pressed in from the front, and (if it was once the backing
+ * sheet) the letters typed on every sheet in front of it while it was there.
+ */
+export function dentsOf(S, i) {
+  const pg = S.pages[i];
+  return { own: pressed(pg), behind: (pg?.impressed || []).filter((m) => m.ch && m.ch.trim()) };
+}
+
+/**
+ * What's pressed into the backing sheet behind the paper: every letter typed since it went in, on
+ * whatever sheet, in the order typed — burnt, binned or blacked out. (A wiped sheet's are gone.)
+ */
+export function backingLetters(S) {
+  if (S.backingAt == null) return [];
+  const since = S.backingAt;
+  const out = [];
+  for (const pg of S.pages) for (const mk of pg.marks) if (mk.k === 's' && mk.ch && mk.ch.trim() && (mk.t ?? 0) >= since) out.push(mk);
+  return out.sort((a, b) => (a.t ?? 0) - (b.t ?? 0) || a.i - b.i);
+}
+
+/**
+ * Every letter on the ribbon in the machine now, in the order it was struck (since that ribbon was
+ * fitted): whatever became of the paper, blacked out or burnt. Not a correction tab's white strikes.
+ */
+export function ribbonLetters(S, m = S.m) {
+  const since = S.ribbonAt?.[m] ?? -Infinity;
+  const out = [];
+  for (const pg of S.pages) for (const mk of pg.marks) if (mk.k === 's' && mk.m === m && !mk.ct && mk.ch && mk.ch.trim() && (mk.t ?? 0) >= since) out.push(mk);
+  return out.sort((a, b) => (a.t ?? 0) - (b.t ?? 0) || a.i - b.i);
+}
+
 export function livePages(state) {
   const out = [];
   state.pages.forEach((pg, i) => { if (!state.discarded?.[i]) out.push({ pg, i, n: out.length + 1 }); });

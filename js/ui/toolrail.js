@@ -44,16 +44,20 @@ const ICONS = {
   // A run of copies: sheets fanned off the drum.
   ditto: S('<path d="M7 4.6h8.4a1 1 0 0 1 1 1v10.8a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5.6a1 1 0 0 1 1-1z"/><path d="M3.6 14.6V3.6a1 1 0 0 1 1-1h8.2"/><path d="M8.4 8.2h5.6M8.4 10.6h5.6M8.4 13h3.4"/>'),
   envelope: S('<rect x="2.6" y="4.8" width="14.8" height="10.4" rx="1"/><path d="M2.8 5.4 10 11l7.2-5.6"/>'),
+  // A window, four panes, and a sheet held up in front of it.
+  window: S('<rect x="2.6" y="2.6" width="14.8" height="14.8" rx="1"/><path d="M10 2.6v4M2.6 10h3.6M13.8 10h3.6M10 17.4v-2"/><path d="M6.4 5.6h7.2v9.6H6.4z" fill="currentColor" fill-opacity=".2"/><path d="M8 8.4h4M8 10.4h4M8 12.4h2.6"/>'),
+  // A lighter, lid open, flame up.
+  lighter: S('<rect x="5.6" y="9.4" width="8.2" height="8.2" rx="1.2"/><path d="M5.6 11.6h8.2"/><path d="M8.2 9.4V7.2h3v2.2"/><path d="M9.7 6.4c-1.3-1-1.3-2.6 0-3.8.2 1 1.4 1.4 1.4 2.6a1.4 1.4 0 0 1-1.4 1.2z" fill="currentColor" fill-opacity=".35"/>'),
 };
 const GROUPS = [
   [['pencil', 'Pencil'], ['pen', 'Fountain pen']],
   [['fluid', 'Correction fluid'], ['ctab', 'Correction tab'], ['eraser', 'Typewriter eraser']],
   [['marker', 'Black marker'], ['tape', 'Redaction tape'], ['stamp', 'Stamps']],
-  [['loupe', 'Loupe'], ['gauge', 'Line gauge'], ['speedo', 'Speed gauge'], ['brush', 'Type brush']],
-  [['mug', 'Coffee'], ['iron', 'Iron']],
+  [['loupe', 'Loupe'], ['window', 'Hold it up to the light'], ['gauge', 'Line gauge'], ['speedo', 'Speed gauge'], ['brush', 'Type brush']],
+  [['mug', 'Coffee'], ['iron', 'Iron'], ['lighter', 'Lighter']],
   [['lessons', 'Typing assignments'], ['ditto', 'Ditto copies'], ['envelope', 'Put it in an envelope']],
 ];
-const HELD = new Set(['pencil', 'pen', 'fluid', 'eraser', 'marker', 'tape', 'loupe', 'mug', 'iron']);
+const HELD = new Set(['pencil', 'pen', 'fluid', 'eraser', 'marker', 'tape', 'loupe', 'mug', 'iron', 'lighter']);
 // On a phone the rail folds into one handle (a cup of pencils) and opens when you need it.
 const NARROW = matchMedia('(max-width: 600px)');
 const CUP = S('<path d="M5 9.4h10l-1.1 7.7a1 1 0 0 1-1 .9H7.1a1 1 0 0 1-1-.9z"/><path d="M8 9.4 6.6 3.2M10.8 9.4l.5-6.6M13.4 9.4l2.1-4.8"/>');
@@ -72,7 +76,7 @@ export class ToolRail {
       for (const [id, label] of group) {
         const b = el('button', { class: 'rail-btn', type: 'button', 'data-tool': id, 'aria-label': label, title: label + keyHint(`tool:${id}`) });
         if (id === 'stamp' || id === 'brush') { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false'); }
-        if (id === 'ditto' || id === 'envelope' || id === 'lessons') b.setAttribute('aria-haspopup', 'dialog');
+        if (id === 'ditto' || id === 'envelope' || id === 'lessons' || id === 'window') b.setAttribute('aria-haspopup', 'dialog');
         else if (id !== 'brush') b.setAttribute('aria-pressed', 'false');
         b.innerHTML = ICONS[id];
         b.addEventListener('click', () => this.choose(id));
@@ -90,6 +94,12 @@ export class ToolRail {
     });
     this.card = el('div', { id: 'railcard', hidden: true, title: 'Like the exemption codes beside blacked-out passages in released government files' },
       el('span', { class: 'railcard-label', text: 'Code in the margin' }), this.codeSel);
+    // The pencil: its point, or held flat to shade (which makes rubbings of what's pressed into the paper).
+    const way = (side, label) => el('button', { type: 'button', class: 'btn small', 'aria-pressed': 'false', 'data-side': side ? '1' : '0',
+      onclick: () => { this.app.props.setSide(side); this.app.input.focus(); } }, label);
+    this.pencilCard = el('div', { id: 'pencilcard', class: 'railcard-like', hidden: true, role: 'group', 'aria-label': 'Pencil' },
+      way(false, 'Point'), way(true, 'On its side'));
+    this.el.after(this.pencilCard);
     // The type brush: which letters are filling in, and a button to brush them out.
     this.brushCard = el('div', { id: 'brushcard', class: 'railpanel', hidden: true, role: 'dialog', 'aria-label': 'Type brush' });
     this.el.after(this.card, this.brushCard);
@@ -127,6 +137,14 @@ export class ToolRail {
     if (id === 'brush') { this.brushCard.hidden ? this.openBrush() : this.closeBrush(); return; }
     if (id === 'ditto') { if (P.held) P.putDown(true); app.post.ditto(); return; }
     if (id === 'envelope') { if (P.held) P.putDown(true); app.post.envelope(); return; }
+    if (id === 'window') { if (P.held) P.putDown(true); app.window.open(); return; }
+    if (id === 'pencilside') {
+      // Alt+Shift+P: the pencil on its side (or back on its point, if it already is).
+      if (P.held === 'pencil') P.setSide(!P.side);
+      else { const r = this.anchor('pencil'); P.side = true; P.pickUp('pencil', fromKey && P.ptr ? P.ptr.x : r.left, fromKey && P.ptr ? P.ptr.y : r.top); }
+      app.input.focus();
+      return;
+    }
     if (P.held === id) P.putDown();
     else {
       // It starts at its button and follows the pointer onto the desk.
@@ -175,12 +193,18 @@ export class ToolRail {
       this.placeBeside(this.card, held, true);
     }
     if (!this.brushCard.hidden) this.placeBeside(this.brushCard, 'brush');
+    this.pencilCard.hidden = held !== 'pencil';
+    if (!this.pencilCard.hidden) {
+      for (const b of this.pencilCard.querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.side === '1') === !!app.props.side));
+      this.placeBeside(this.pencilCard, 'pencil', true);
+    }
   }
 
   placeBeside(card, id, centred) {
     const r = this.anchor(id), rail = this.el.getBoundingClientRect();
     card.style.right = `${innerWidth - rail.left + 8}px`;
-    if (centred) { card.style.top = `${r.top + r.height / 2}px`; return; }
+    // (Clear of the top bar: the pencil's button is the first on the rail.)
+    if (centred) { card.style.top = `${Math.max(r.top + r.height / 2, 92)}px`; return; }
     const h = card.offsetHeight;
     card.style.top = `${Math.max(62, Math.min(r.top + r.height / 2 - h / 2, innerHeight - h - 12))}px`;
   }

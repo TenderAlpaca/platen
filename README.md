@@ -26,6 +26,11 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
   - A binder can come out for more typing and go back; **bound as a book** it gets a cloth cover, its pages turn, and it saves as a booklet PDF ready to fold.
   - Emptying the bin deletes for good, thrown-away sheets included: everything typed on them is wiped from their document's history.
 - **On a phone or tablet:** tap the paper or the keyboard button to type. A row of the machine's own keys sits above the on-screen keyboard: carriage left and right, the platen up and down (held, they repeat), tab, correct the last letter or word, and undo. The desk tools work at a ring just above your fingertip, so your finger isn't over what you're doing; a quick tap still acts right under it, and holding still for a moment before dragging runs the marker, tape, fluid or eraser along the text.
+- **The paper remembers.**
+  - **Hold it up to the light** (Alt+U): a low lamp rakes across the sheet and every letter is a dent; against the window the fibres, the watermark and the type show through; turned over, it all reads backwards, the dents standing up as bumps. Drag (or tilt a phone) to move the light; scroll or pinch to look closer.
+  - A **backing sheet** behind the paper (an option, under Paper and ribbon): every letter typed presses into it, sheet after sheet. Hold it up to the light, or take it out and shade it with the **side of the pencil** (Alt+Shift+P): the graphite skips the dents and what was typed comes up white.
+  - **The ribbon** keeps every letter struck since it was fitted, blacked out or not: a film ribbon as clean gaps with no spaces, a cloth one piled up over itself.
+  - A **lighter** (Alt+Shift+B): hold the flame to a sheet until it catches and it burns away. Burnt is gone for good, but the ribbon and the backing sheet remember. A whole document can be burnt from your files.
 - **Replay** of a whole document keystroke by keystroke, and **export** to PDF, PNG, plain text or a backup file.
 - **Paste to type:** Ctrl+V (⌘V on a Mac) types out pasted text at a set speed.
 

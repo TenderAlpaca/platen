@@ -36,6 +36,8 @@ import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
 import { Speedo } from './ui/speedo.js';
 import { Search } from './features/search.js';
+import { Window } from './features/window.js';
+import { Burn } from './features/burn.js';
 import { Lessons } from './features/lessons.js';
 import { Archive } from './features/archive.js';
 import { Files } from './ui/files.js';
@@ -76,6 +78,8 @@ class App {
     this.search = new Search(this);
     this.start = new StartScreen(this);
     this.files = new Files(this);
+    this.window = new Window(this);
+    this.burn = new Burn(this);
     this.stampTray = new StampTray(this);
     // Stamps drawn before their typeface arrived get redrawn with it.
     onStampFont(() => { this.surface.refresh(); this.pagestack.update(); this.props.draw(); this.stampTray?.refresh(); });
@@ -97,7 +101,7 @@ class App {
       toast: (t, o) => app.toasts.show(t, o),
       closeMenu: () => app.menu?.close(),
       wake: () => app.wakeUi(),
-      get menuOpen() { return !!app.menu?.isOpen || !!app.files?.isOpen; },
+      get menuOpen() { return !!app.menu?.isOpen || !!app.files?.isOpen || !!app.window?.isOpen; },
       get modalOpen() { return app.dialogs.open; },
       get menu() { return app.menu; },
     };
@@ -387,6 +391,45 @@ class App {
     await this.store.saveDoc(copy, { pages: d2.state.pages.length, words: countWords(docText(d2.state)) });
     this.archive.changed();
     this.ui.toast(`Duplicated “${src.title}”`, { action: 'Open', onAction: () => this.openDocument(copy.id) });
+  }
+
+  /**
+   * Set the sheet on show alight at `at` (page points). It burns away to nothing; but the sheet
+   * behind it keeps the dents, and the ribbon every letter. Burnt is burnt: no undo, no bin.
+   */
+  async burnSheet(at) {
+    const S = this.state, idx = this.viewPage, pg = S.pages[idx];
+    if (!pg || this.burning || this.loading || this.replay.open || this.viewCarbon || S.burnt?.[idx] || S.discarded?.[idx]) return false;
+    this.burning = true;
+    const host = this.surface.host;
+    try {
+      const scale = Math.min(this.camera.k * Math.min(devicePixelRatio || 1, 2), 3);
+      const snap = await PageSurface.renderFull(this.ink, pg, scale, {});
+      const origin = this.camera.pageToScreen(at.x, at.y);
+      const n = livePages(S).find((p) => p.i === idx)?.n ?? idx + 1;
+      await this.burn.run({ host, snap, origin });
+      this.append({ t: this.docT(), k: 'burn', page: idx, seed: randomSeed() });
+      this.pagestack.update();
+      this.ui.toast(S.backingAt != null ? `Sheet ${n} burnt. The backing sheet still has the dents, and the ribbon every letter.` : `Sheet ${n} burnt. The ribbon still has every letter.`, { ms: 6000 });
+      return true;
+    } finally {
+      host.style.visibility = '';
+      this.burning = false;
+    }
+  }
+
+  /**
+   * The backing sheet out from behind the paper, into the machine where you can see it (and rub it
+   * with the side of a pencil to read what's pressed into it). A fresh one goes in behind.
+   */
+  takeOutBacking() {
+    const S = this.state;
+    if (S.backingAt == null || this.loading || this.replay.open || this.burning) return;
+    this.audio.feed?.(420);
+    this.append({ t: this.docT(), k: 'backingOut', size: S.pages[S.page]?.size || 'A4' });
+    this.props.side = true;
+    this.props.pickUp('pencil', this.props.ptr?.x, this.props.ptr?.y);
+    this.ui.hint('The backing sheet, in the machine. Shade it with the side of the pencil and what was typed in front of it comes up white. A fresh one is behind it now.', 'backing', 7000);
   }
 
   /** Into the bin, crumpled: it stays there until the bin is emptied. */
@@ -866,6 +909,7 @@ class App {
   // ── input routing ───────────────────────────────────────────────────
   onIntent(it) {
     if (this.loading) { this.pending.push(it); return; }
+    if (this.burning) return; // hands off the machine while there's a fire on the desk
     if (this.replay.open && it.type !== 'unjam') return;
     if (this.autotype.running && !it.auto) {
       if (it.type !== 'unjam') { this.ui.hint('Auto-typing — Esc to stop', 'autotype', 1500); return; }
@@ -879,6 +923,7 @@ class App {
     switch (name) {
       case 'escape':
         if (this.dialogs.open) { this.dialogs.closeTop(); return; }
+        if (this.window?.isOpen) { this.window.close(); return; }
         if (this.files?.isOpen) { this.files.escape(); return; }
         if (this.stampTray.open) { this.stampTray.close(); return; }
         if (!this.toolrail.brushCard.hidden) { this.toolrail.closeBrush(); return; }

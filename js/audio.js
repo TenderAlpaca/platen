@@ -732,6 +732,31 @@ export class AudioEngine {
     this.hit(t, { src: 'noise', filters: [['bandpass', 420, 0.8]], peak: 0.08, attack: 0.05, dur: d, curve: [0.4, 1, 1, 0.8, 0.5, 0], out });
   }
 
+  /** A lighter: the wheel scraping the flint, and the flame catching. */
+  flick() {
+    if (!this.canPlay(3)) return;
+    const t = this.at(0);
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'rattle', filters: [['bandpass', 3600, 1.4]], peak: 0.22, attack: 0.002, dur: 0.07, curve: [1, 0.7, 0], out });
+    this.hit(t + 0.05, { src: 'noise', filters: [['bandpass', 5200, 3]], peak: 0.14, attack: 0.0005, tau: 0.01, out });
+    this.hit(t + 0.08, { src: 'noise', filters: [['lowpass', 700, 0.7]], peak: 0.14, attack: 0.02, dur: 0.35, curve: [1, 0.6, 0.4, 0], out });
+  }
+
+  /** Paper burning: a soft roar under it all, and crackles. */
+  burn(durMs = 4000) {
+    if (!this.canPlay(4)) return;
+    const t = this.at(0), d = durMs / 1000;
+    const out = this.buses.carriage;
+    this.hit(t, { src: 'noise', filters: [['lowpass', 900, 0.6]], peak: 0.2, attack: 0.15, dur: d, curve: [0.3, 0.9, 1, 1, 0.9, 0.6, 0.3, 0], out });
+    this.hit(t, { src: 'noise', filters: [['bandpass', 1800, 0.7]], peak: 0.05, attack: 0.2, dur: d, curve: [0.2, 0.8, 1, 0.8, 0.5, 0], out });
+    // Crackles: the fibres popping, at random.
+    let at = 0.15;
+    for (let i = 0; i < 26 && at < d; i++) {
+      at += 0.05 + Math.random() * 0.22;
+      this.hit(t + at, { src: 'noise', filters: [['bandpass', 2200 + Math.random() * 3800, 3]], peak: 0.06 + Math.random() * 0.16, attack: 0.0005, tau: 0.003 + Math.random() * 0.006, out });
+    }
+  }
+
   /** A two-hole punch: the lever going down, the paper giving, the clack. */
   punch() {
     if (!this.canPlay(3)) return;
@@ -909,11 +934,11 @@ export class AudioEngine {
     const ctx = this.ctx;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf; src.loop = true;
-    src.playbackRate.value = tool === 'pen' ? 0.8 : tool === 'marker' ? 0.6 : tool === 'eraser' ? 0.45 : tool === 'brush' ? 1.3 : 1;
+    src.playbackRate.value = tool === 'pen' ? 0.8 : tool === 'marker' ? 0.6 : tool === 'eraser' ? 0.45 : tool === 'brush' ? 1.3 : tool === 'side' ? 0.7 : 1;
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = tool === 'pen' ? 2400 : tool === 'marker' ? 1700 : tool === 'eraser' ? 1100 : tool === 'brush' ? 5200 : 4200;
-    bp.Q.value = tool === 'pen' ? 1.2 : tool === 'marker' ? 2.2 : tool === 'eraser' ? 0.6 : tool === 'brush' ? 0.7 : 0.8;
+    bp.frequency.value = tool === 'pen' ? 2400 : tool === 'marker' ? 1700 : tool === 'eraser' ? 1100 : tool === 'brush' ? 5200 : tool === 'side' ? 2600 : 4200;
+    bp.Q.value = tool === 'pen' ? 1.2 : tool === 'marker' ? 2.2 : tool === 'eraser' ? 0.6 : tool === 'brush' ? 0.7 : tool === 'side' ? 0.5 : 0.8;
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass'; hp.frequency.value = 900;
     const g = ctx.createGain();
@@ -921,7 +946,7 @@ export class AudioEngine {
     src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(this.buses.keys);
     src.start();
     this.voices++;
-    const peak = tool === 'pen' ? 0.05 : tool === 'marker' ? 0.12 : tool === 'eraser' ? 0.16 : tool === 'brush' ? 0.11 : 0.09;
+    const peak = tool === 'pen' ? 0.05 : tool === 'marker' ? 0.12 : tool === 'eraser' ? 0.16 : tool === 'brush' ? 0.11 : tool === 'side' ? 0.13 : 0.09;
     let done = false;
     return {
       move: (speed) => {

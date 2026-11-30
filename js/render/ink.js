@@ -10,6 +10,22 @@ import { drawPaperMark, keepHolesClear, creasesUnder, creaseBands } from './fold
 import { drawPropMark } from './marks.js';
 
 const PAD_PT = 2.4;
+/** How wide the side of a pencil lead shades (points). */
+export const SIDE_PT = 7.5;
+let grain = null;
+/** Speckle of the paper's tooth: where graphite laid flat doesn't reach. */
+function graphiteGrain() {
+  if (grain) return grain;
+  const N = 96;
+  grain = makeCanvas(N, N);
+  const g = grain.getContext('2d');
+  const r = mulberry32(0x9e3779b1);
+  for (let i = 0; i < 1500; i++) {
+    g.fillStyle = `rgba(0,0,0,${0.15 + r() * 0.55})`;
+    g.fillRect(Math.floor(r() * N), Math.floor(r() * N), 1 + (r() < 0.25 ? 1 : 0), 1);
+  }
+  return grain;
+}
 const VARIANTS = 6;
 const TEX_R = 32; // ribbon weave is baked at most this fine and stretched beyond
 const COUNTERS = { e: [0.5, -0.36], o: [0.5, -0.27], a: [0.47, -0.17], g: [0.5, -0.3] };
@@ -480,6 +496,8 @@ export class InkEngine {
     // Folding, crumpling and punching happen to this sheet, not the carbon copy behind it.
     // A bound book's binding covers the punch holes.
     if (PAPER_KINDS.has(mk.k)) { if (!opts.carbon && !(opts.bound && mk.k === 'ph')) drawPaperMark(ctx, mk, pg); return; }
+    // The pencil on its side: shading that leaves the dents white (a rubbing).
+    if (mk.k === 'd' && mk.tool === 'side') { if (!opts.carbon) { this.drawSide(ctx, mk, pg, scale); if (!opts.bound) keepHolesClear(ctx, pg, mk, markBBox(mk)); } return; }
     // Coffee and pencil don't go through carbon paper.
     if (mk.k === 'st' || mk.k === 'd' || mk.k === 'sp' || mk.k === 'rd') { if (!opts.carbon) { drawPropMark(ctx, mk, scale); if (!opts.bound) keepHolesClear(ctx, pg, mk, markBBox(mk)); } return; }
     if (mk.k === 's') this.stampStrike(ctx, mk, pg, scale, opts);
@@ -488,6 +506,59 @@ export class InkEngine {
     else if (mk.k === 'l') this.stampLift(ctx, mk, pg, scale, opts);
     else if (mk.k === 'er') this.stampErase(ctx, mk, pg, scale, opts);
     if (!opts.carbon && !opts.bound) keepHolesClear(ctx, pg, mk, markBBox(mk));
+  }
+
+  /**
+   * Where type was pressed into the paper: each letter's shape at `alpha` (deeper the harder it was
+   * struck), in black. Drawn in page points. For rubbings and for the light at the window.
+   */
+  drawDents(ctx, marks, scale, alpha = 1) {
+    const R = this.atlasRes(scale);
+    for (const mk of marks) {
+      const g = this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0);
+      const P = this.strikeParams(mk);
+      ctx.save();
+      ctx.globalAlpha = alpha * (0.5 + 0.5 * clamp(mk.p ?? 1, 0, 1));
+      ctx.translate(mk.x + P.dx, mk.y + P.dy);
+      if (P.rot) ctx.rotate(P.rot);
+      ctx.drawImage(g.canvas, -g.ox / R, -g.oy / R, g.canvas.width / R, g.canvas.height / R);
+      ctx.restore();
+    }
+  }
+
+  /**
+   * The pencil held flat: a broad soft band of graphite that only catches the paper's surface, so
+   * anything pressed into it stays white — the letters typed here, and on a backing sheet, those
+   * typed on every sheet in front of it.
+   */
+  drawSide(ctx, mk, pg, scale) {
+    const p = mk.pts, bb = mk.bb;
+    if (!p || p.length < 2 || !bb) return;
+    const k = Math.min(scale, 4096 / Math.max(bb.w, bb.h, 1), 6);
+    const W = Math.ceil(bb.w * k), H = Math.ceil(bb.h * k);
+    const c = makeCanvas(W, H), g = c.getContext('2d');
+    g.setTransform(k, 0, 0, k, -bb.x * k, -bb.y * k);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(58,58,64,0.46)';
+    g.lineWidth = SIDE_PT;
+    g.beginPath();
+    g.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) g.lineTo(p[i], p[i + 1]);
+    if (p.length === 2) g.lineTo(p[0] + 0.01, p[1]);
+    g.stroke();
+    // Graphite only takes on the tops of the fibres.
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = g.createPattern(graphiteGrain(), 'repeat');
+    g.fillRect(0, 0, W, H);
+    // The dents stay clean.
+    g.setTransform(k, 0, 0, k, -bb.x * k, -bb.y * k);
+    const near = (m) => m.x > bb.x - 14 && m.x < bb.x + bb.w + 4 && m.y > bb.y - 6 && m.y < bb.y + bb.h + 16;
+    const own = pg.marks.slice(0, mk.i).filter((m) => m.k === 's' && m.ch && m.ch.trim() && near(m));
+    const behind = (pg.impressed || []).filter((m) => m.ch && m.ch.trim() && near(m));
+    this.drawDents(g, own, k, 1);
+    this.drawDents(g, behind, k, 0.94);
+    ctx.drawImage(c, bb.x, bb.y, W / k, H / k);
   }
 
   /** The letter's counters filled to `level` (0..1), in the sprite's ink. Cached per sprite and level step. */

@@ -708,6 +708,9 @@ class Reader {
     const takeOut = (label, busy = 'Taking it out') => b(label, async () => { await A.takeOut(id); F.close(); }, 'primary', busy);
     // The sheet you're looking at, or the lot.
     const throwing = () => F.throwButtons(id, this.state, this.pages[this.i]?.idx ?? 0, b, this.stage);
+    // Hold the sheet on show up to the light, and set the whole thing alight.
+    const light = () => b('Hold it up to the light', () => app.window.open({ state: this.state, page: this.pages[Math.max(0, this.book ? this.i * 2 - 1 : this.i)]?.idx, title: d.title }));
+    const burn = () => b('Burn it', () => this.burnIt(d), 'danger');
     const rename = () => b('Rename', async () => {
       await app.renameDoc(id);
       const t = id === app.doc.id ? app.doc.title : app.store.index.docs[id]?.title;
@@ -716,27 +719,27 @@ class Reader {
     if (this.place === 'desk') {
       if (d !== app.doc) out.push(takeOut('Put it in the machine'));
       out.push(b('File it', () => F.put(id, 'cabinet'), '', 'Filing it'));
-      out.push(rename());
-      out.push(...throwing());
+      out.push(rename(), light());
+      out.push(...throwing(), burn());
     } else if (this.place === 'cabinet') {
       out.push(takeOut('Take it out'));
       out.push(b('Put it in a binder', () => F.binderDialog(d)));
-      out.push(rename());
-      out.push(...throwing());
+      out.push(rename(), light());
+      out.push(...throwing(), burn());
     } else if (this.place === 'tray') {
       out.push(takeOut('Open the envelope', 'Opening it'));
-      out.push(rename());
-      out.push(...throwing());
+      out.push(rename(), light());
+      out.push(...throwing(), burn());
     } else if (this.binder) {
       out.push(takeOut('Take it out to type'));
       out.push(b('Bind it as a book', async () => { if (await F.bindDialog(d)) this.close(true); }));
-      out.push(rename());
-      out.push(...throwing());
+      out.push(rename(), light());
+      out.push(...throwing(), burn());
     } else if (this.book) {
       out.push(b('Make a copy to type on', async () => { await app.duplicateDoc(id); F.close(); }, 'primary', 'Copying'));
       out.push(b('Save as a booklet PDF', () => this.booklet(), '', 'Making the PDF'));
-      out.push(rename());
-      out.push(b('Throw it away', crumpling(this.stage, () => F.put(id, 'bin')), 'danger', 'Throwing it away'));
+      out.push(rename(), light());
+      out.push(b('Throw it away', crumpling(this.stage, () => F.put(id, 'bin')), 'danger', 'Throwing it away'), burn());
     } else if (this.sheetOnly != null) {
       out.push(b('Fish it out', async () => {
         const back = { desk: 'on the desk', cabinet: 'in its folder', shelf: 'in its binder', tray: 'in its envelope' };
@@ -747,8 +750,27 @@ class Reader {
       }, 'primary', 'Fishing it out'));
     } else {
       out.push(b('Fish it out', async () => { await A.fishOut(id); F.close(); app.ui.toast('Fished out, crumpled. The iron on the tool rail flattens it.', { ms: 3600 }); }, 'primary', 'Fishing it out'));
+      out.push(burn());
     }
     this.actionsEl.replaceChildren(...out);
+  }
+
+  /** The whole document up in smoke, once you've said so: no bin, no fishing it out. */
+  async burnIt(d) {
+    const app = this.app, title = d.title || 'Untitled';
+    const ok = await app.dialogs.confirm(`Burn “${title}”?`, 'Every sheet of it goes up in smoke. There’s no bin to fish it out of afterwards.', 'Burn it', true);
+    if (!ok || !this.isOpen) return;
+    const page = this.stage.querySelector('.rd-page:not(.blank)');
+    const snap = page?.querySelector('canvas');
+    app.audio.flick();
+    if (page && snap) {
+      const r = page.getBoundingClientRect();
+      await app.burn.run({ host: page, snap, origin: { x: r.left + r.width * 0.15, y: r.bottom - 6 }, over: true });
+    }
+    await app.archive.burnDoc(d.id);
+    this.close(true);
+    this.files.render();
+    app.ui.toast(`“${title}” is ash. Gone for good.`, { ms: 3600 });
   }
 
   /** How many steps there are: sheets, or for a book the closed cover and then its spreads. */

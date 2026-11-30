@@ -67,6 +67,8 @@ button,input,select,textarea{font:inherit;color:inherit}
   font:500 var(--fs-s)/1 var(--sans);color:var(--ink);background:var(--glass);border:1px solid var(--glass-edge);padding:7px 12px;border-radius:var(--r-pill)}
 #lamp{position:fixed;left:0;top:0;z-index:2;pointer-events:none;mix-blend-mode:multiply;transform-origin:50% 58%}
 #props{position:fixed;left:0;top:0;z-index:2;pointer-events:none}
+#burn{position:fixed;left:0;top:0;z-index:3;pointer-events:none}
+#burn[hidden]{display:none}
 #hammer{position:fixed;left:0;top:0;z-index:3;pointer-events:none}
 #marker{position:fixed;left:0;top:0;z-index:4;width:1px;height:6px;background:#000;opacity:.25;pointer-events:none}
 #trap{position:fixed;left:50%;top:64px;width:2px;height:2px;padding:0;border:0;opacity:0;resize:none;font-size:16px;z-index:0;color:transparent;background:transparent;caret-color:transparent}
@@ -393,7 +395,7 @@ body.keys-on #stack-tab{top:max(84px,calc(env(safe-area-inset-top) + 72px));tran
 body.keys-on.stack-open #stack-tab,body.keys-on.menu-open #stack-tab{transform:translate(-110%,0)}
 #stack-tab.nudge{animation:stack-nudge 1.4s ease-in-out 2}
 /* the tool rail: the sheets tab's mirror on the right edge, with what you can pick up */
-#rail{--rb:clamp(28px,calc((100dvh - 132px) / 18.4),40px);position:fixed;right:0;top:50%;transform:translate(0,-50%);z-index:15;display:flex;flex-direction:column;align-items:center;gap:1px;
+#rail{--rb:clamp(26px,calc((100dvh - 132px) / 20.4),40px);position:fixed;right:0;top:50%;transform:translate(0,-50%);z-index:15;display:flex;flex-direction:column;align-items:center;gap:1px;
   max-height:calc(100dvh - 24px);overflow-y:auto;scrollbar-width:none;
   padding:6px 5px 6px 6px;border:1px solid var(--glass-edge);border-right:0;border-radius:12px 0 0 12px;background:var(--glass-chip-hi);color:var(--ink);
   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);transition:transform .22s cubic-bezier(.2,.8,.2,1),opacity .5s}
@@ -408,13 +410,17 @@ body.keys-on.stack-open #stack-tab,body.keys-on.menu-open #stack-tab{transform:t
 .rail-btn[aria-pressed=true]::before{content:"";position:absolute;left:-3px;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--ribbon)}
 .rail-btn:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .rail-sep{flex:none;width:22px;height:1px;margin:3px 0;background:var(--rule)}
-#railcard{position:fixed;z-index:16;transform:translateY(-50%);display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 6px 4px 14px;border-radius:var(--r-ctl);
+#railcard,#pencilcard{position:fixed;z-index:16;transform:translateY(-50%);display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 6px 4px 14px;border-radius:var(--r-ctl);
   border:1px solid var(--glass-edge);background:var(--glass);color:var(--ink);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:var(--shadow-panel);
   font:400 var(--fs-m)/1 var(--sans)}
 .railcard-label{font:700 var(--fs-m)/1 var(--typed);translate:0 .13em;white-space:nowrap}
 #railcard select{font:inherit;min-height:34px;padding:0 8px;border-radius:var(--r-sm);border:1px solid var(--rule);background:var(--raise-2);color:var(--ink)}
 body.menu-open #rail,body.replaying #rail{transform:translate(110%,-50%)}
-body.menu-open #railcard,body.replaying #railcard{display:none}
+body.menu-open #railcard,body.replaying #railcard,body.menu-open #pencilcard,body.replaying #pencilcard{display:none}
+#pencilcard{gap:4px;padding:4px}
+#pencilcard[hidden],#railcard[hidden]{display:none}
+#pencilcard .btn[aria-pressed=true]{background:rgba(226,177,60,.18);border-color:rgba(226,177,60,.55);color:var(--ink)}
+body.aiming #pencilcard{opacity:0;pointer-events:none;transition:opacity .15s}
 /* Cards that open beside the rail: the type brush. */
 .railpanel{position:fixed;z-index:18;width:320px;max-width:calc(100vw - 80px);padding:14px 16px 16px;border-radius:var(--r-panel);background:var(--glass);color:var(--ink);
   border:1px solid var(--glass-edge);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);box-shadow:var(--shadow-panel);font:400 var(--fs-m)/1.45 var(--sans)}
@@ -599,7 +605,7 @@ body.start-open #speedo,body.start-open #holder,body.start-open #hint{opacity:0;
   .rail-handle svg{width:21px;height:21px}
   .rail-handle[aria-expanded=true]{background:var(--raise-3)}
   #rail:not(.open) .rail-sep,#rail:not(.open) .rail-btn:not([aria-pressed=true]):not([aria-expanded=true]){display:none}
-  #rail.open{--rb:clamp(29px,calc((100dvh - 132px) / 18.4),40px)}
+  #rail.open{--rb:clamp(27px,calc((100dvh - 120px) / 21.6),40px)}
 }
 @keyframes stack-nudge{0%,100%{margin-left:0;box-shadow:none}30%{margin-left:10px;box-shadow:0 0 0 3px rgba(241,233,220,.35)}60%{margin-left:0}}
 body.menu-open #pagestack{display:none}
@@ -946,6 +952,39 @@ body.files-open #topbar,body.files-open #rail,body.files-open #stack-tab,body.fi
   .rd-actions{order:3;flex-basis:100%;justify-content:flex-start}
 }
 @media (prefers-reduced-motion:reduce){.rd-leaf{transition:none}.folder,.spine,.loose-sheet,.tray-env,.ball{transition:none}}
+/* At the window: a sheet, or the ribbon, held up to the light. */
+#window{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:#0d0a08;opacity:0;transition:opacity .2s}
+#window.in{opacity:1}
+#window[hidden]{display:none}
+.wn-head{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;padding:max(10px,env(safe-area-inset-top)) 12px 10px 20px;border-bottom:1px solid var(--rule);background:linear-gradient(180deg,#221c17,#1a1511)}
+.wn-title{flex:1 1 auto;min-width:0;margin:0;font:700 var(--fs-t)/1.2 var(--typed);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wn-seg{display:inline-flex;padding:3px;border-radius:var(--r-pill);background:rgba(0,0,0,.3);border:1px solid var(--rule)}
+.wn-seg[hidden]{display:none}
+.wn-seg button{min-height:34px;padding:0 14px;border:0;border-radius:var(--r-pill);background:transparent;color:var(--ink-2);font:500 var(--fs-m)/1 var(--sans);cursor:pointer;white-space:nowrap}
+.wn-seg button[aria-checked=true]{background:rgba(226,177,60,.2);color:var(--ink);box-shadow:inset 0 0 0 1px rgba(226,177,60,.55)}
+.wn-seg button:focus-visible,.wn-head .btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.wn-close{flex:none}
+.wn-stage{position:relative;flex:1;min-height:0;touch-action:none;cursor:crosshair}
+.wn-gl,.wn-ribbon{position:absolute;inset:0;width:100%;height:100%;display:block}
+.wn-ribbon{cursor:grab}
+.wn-foot{display:flex;align-items:center;gap:18px;padding:10px 20px max(12px,env(safe-area-inset-bottom));border-top:1px solid var(--rule);background:#1a1511}
+.wn-nav{display:flex;align-items:center;gap:6px;flex:none}
+.wn-nav[hidden]{display:none}
+.wn-nav .btn{font-size:26px}
+.wn-count{min-width:10ch;text-align:center;font:500 var(--fs-m)/1 var(--sans);color:var(--ink-2)}
+.wn-note{flex:1;margin:0;max-width:78ch;font:400 var(--fs-s)/1.5 var(--sans);color:var(--ink-2)}
+body.window-open #topbar,body.window-open #rail,body.window-open #stack-tab,body.window-open #zoombar,body.window-open #kb-btn,body.window-open #kb-undo{visibility:hidden}
+@media (max-width:760px){
+  .wn-head{padding-left:14px;gap:8px}
+  .wn-title{flex-basis:calc(100% - 60px);order:0}
+  .wn-close{order:1}
+  .wn-seg{order:2}
+  .wn-head .btn.small{order:3}
+  .wn-seg button{padding:0 10px}
+  .wn-foot{flex-direction:column;align-items:stretch;gap:6px;padding:8px 14px max(10px,env(safe-area-inset-bottom))}
+  .wn-nav{justify-content:center}
+}
+
 /* Working on it: dots struck one after another, as a typist marks time. */
 .typed-dots{display:inline-flex;margin-left:.08em;font-family:var(--typed);font-weight:700;letter-spacing:.06em}
 .typed-dots i{font-style:normal;opacity:0;animation:dot1 1.5s infinite}

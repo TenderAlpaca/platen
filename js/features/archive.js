@@ -216,7 +216,7 @@ export class Archive {
   /** Thrown-away sheets of the open document that are still in the bin. */
   binnedPages() {
     const app = this.app, S = app.state;
-    const gone = (i) => S.discarded?.[i] && S.pages[i]?.marks.some((m) => m.k === 's');
+    const gone = (i) => S.discarded?.[i] && !S.burnt?.[i] && S.pages[i]?.marks.some((m) => m.k === 's');
     const b = app.doc.archive?.binned;
     return b ? b.map((x) => x.page).filter(gone) : S.pages.map((_, i) => i).filter(gone);
   }
@@ -241,6 +241,15 @@ export class Archive {
 
   /** Fish a whole document out: onto the desk, crumpled, into the machine. */
   async fishOut(id) { await this.takeOut(id); }
+
+  /** Burnt: the whole document, every sheet, gone for good at once (no bin to fish it out of). */
+  async burnDoc(id) {
+    const app = this.app;
+    if (id === app.doc.id) await this.clearDesk();
+    app.search?.forget(id);
+    await this.store.deleteDoc(id);
+    this.changed();
+  }
 
   /** Empty the bin: thrown-away documents are deleted, thrown-away sheets are gone for good. */
   async emptyBin() {

@@ -56,6 +56,7 @@ export const KEYMAP = [
   ]],
   ['On the desk', [
     { id: 'tool:pencil', keys: [ALT, 'P'], label: 'Pencil', bind: [b('alt', 'KeyP')] },
+    { id: 'tool:pencilside', keys: [ALT, SHIFT, 'P'], label: 'Pencil on its side: shading, and rubbings of what’s pressed into the paper', bind: [b('alt', 'KeyP', true)] },
     { id: 'tool:pen', keys: [ALT, 'F'], label: 'Fountain pen', bind: [b('alt', 'KeyF')] },
     { id: 'tool:fluid', keys: [ALT, 'W'], label: 'Correction fluid (white-out)', bind: [b('alt', 'KeyW')] },
     { id: 'tool:ctab', keys: [ALT, 'T'], label: 'Correction tab in or out', bind: [b('alt', 'KeyT')] },
@@ -69,6 +70,8 @@ export const KEYMAP = [
     { id: 'tool:brush', keys: [ALT, 'B'], label: 'Type brush', bind: [b('alt', 'KeyB')] },
     { id: 'tool:mug', keys: [ALT, 'C'], label: 'Coffee', bind: [b('alt', 'KeyC')] },
     { id: 'tool:iron', keys: [ALT, 'J'], label: 'Iron, for crumpled or folded sheets', bind: [b('alt', 'KeyJ')] },
+    { id: 'tool:lighter', keys: [ALT, SHIFT, 'B'], label: 'Lighter: burn a sheet', bind: [b('alt', 'KeyB', true)] },
+    { id: 'tool:window', keys: [ALT, 'U'], label: 'Hold the sheet (or the backing sheet, or the ribbon) up to the light', bind: [b('alt', 'KeyU')] },
     { id: 'tool:ditto', keys: [ALT, 'D'], label: 'Ditto copies', bind: [b('alt', 'KeyD')] },
     { id: 'tool:lessons', keys: [ALT, 'A'], label: 'Typing assignments', bind: [b('alt', 'KeyA')] },
     { id: 'tool:envelope', keys: [ALT, 'V'], label: 'Put it in an envelope', bind: [b('alt', 'KeyV')] },

@@ -3,13 +3,16 @@
 
 import { clamp } from '../../util.js';
 import { TAU, r1, seed } from './shared.js';
+import { SIDE_PT } from '../../render/ink.js';
 
 export const PenTools = {
   // ── lines ───────────────────────────────────────────────────────────
   startStroke(e) {
     const p = this.pagePoint(e.clientX, e.clientY);
     const now = performance.now();
-    this.stroke = { id: e.pointerId, tool: this.held, pts: [r1(p.x), r1(p.y)], lt: now, lx: e.clientX, ly: e.clientY, still: now, blot: null, sound: this.app.audio.scribble(this.held) };
+    // The pencil on its side shades instead of drawing a line (and makes rubbings).
+    const tool = this.held === 'pencil' && this.side ? 'side' : this.held;
+    this.stroke = { id: e.pointerId, tool, pts: [r1(p.x), r1(p.y)], lt: now, lx: e.clientX, ly: e.clientY, still: now, blot: null, sound: this.app.audio.scribble(tool) };
     this.ptr = { x: e.clientX, y: e.clientY };
     this.capture(e);
     this.draw();
@@ -60,8 +63,8 @@ export const PenTools = {
     const cam = this.app.camera, k = cam.k, p = st.pts;
     c.save();
     c.lineCap = 'round'; c.lineJoin = 'round';
-    c.strokeStyle = st.tool === 'pen' ? 'rgba(22,34,84,0.88)' : 'rgba(60,60,66,0.55)';
-    c.lineWidth = (st.tool === 'pen' ? 1.05 : 0.8) * k;
+    c.strokeStyle = st.tool === 'pen' ? 'rgba(22,34,84,0.88)' : st.tool === 'side' ? 'rgba(58,58,64,0.3)' : 'rgba(60,60,66,0.55)';
+    c.lineWidth = (st.tool === 'pen' ? 1.05 : st.tool === 'side' ? SIDE_PT : 0.8) * k;
     c.beginPath();
     for (let i = 0; i < p.length; i += 2) {
       const q = cam.pageToScreen(p[i], p[i + 1]);

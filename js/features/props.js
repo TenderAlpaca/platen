@@ -16,6 +16,7 @@ import { CorrectionTools } from './desk/correction.js';
 import { LoupeTool } from './desk/loupe.js';
 import { MugTool } from './desk/mug.js';
 import { PenTools } from './desk/pens.js';
+import { LighterTool } from './desk/lighter.js';
 export { stampDate } from './desk/shared.js';
 
 // On a touchscreen a tool works a little above the fingertip, at a ring you can see, so the finger
@@ -53,6 +54,7 @@ export class Props {
     this.raf = 0;
     this.lastMugTap = 0;
     this.aim = null;       // a finger on the desk with a tool in hand: where it pressed, how long ago
+    this.side = false;     // the pencil held flat: shading, and rubbings
     this.holdT = 0;
     this.holdMs = HOLD_MS;
     this.stage.addEventListener('pointermove', (e) => this.onMove(e));
@@ -137,7 +139,7 @@ export class Props {
     if (!this.shown || this.app.loading || this.app.replay.open) return false;
     const x = e.clientX, y = e.clientY, touch = e.pointerType === 'touch';
     // A second finger while the first is working: ignore it.
-    if (touch && (this.aim || this.stroke || this.redact || this.paint || this.ironing)) { e.preventDefault(); return true; }
+    if (touch && (this.aim || this.stroke || this.redact || this.paint || this.ironing || this.lighting)) { e.preventDefault(); return true; }
     if (this.held === 'mug') {
       e.preventDefault();
       this.app.audio.ensure();
@@ -163,6 +165,8 @@ export class Props {
         this.renderLoupe();
         return true;
       }
+      // The lighter too: hold its flame to the sheet on show.
+      if (this.held === 'lighter') { if (!this.startLighting(e, x, y)) this.putDown(); return true; }
       // The iron works on any sheet you're looking at, not just the one in the machine.
       if (this.held === 'iron' && !this.app.viewCarbon && !this.app.replay.open && this.onSheet(x, y)) { this.ptr = { x, y }; this.startIron(e); return true; }
       const p = this.pagePoint(x, y);
@@ -217,6 +221,7 @@ export class Props {
     this.capture(e);
     if (tool === 'mug') { this.mug.x = x; this.mug.y = y; if (this.cup) { this.cup.lx = x; this.cup.ly = y; this.cup.lt = performance.now(); } this.draw(); return true; }
     if (tool === 'loupe') { this.renderLoupe(); this.draw(); return true; }
+    if (tool === 'lighter') { if (!this.startLighting(L, x, y)) { this.endAim(); this.putDown(); } return true; }
     if (tool === 'iron') {
       if (this.app.viewCarbon || !(this.onSheet(x, y) || this.onSheet(e.clientX, e.clientY))) { this.endAim(); this.putDown(); return true; }
       this.startIron(L);
@@ -261,6 +266,16 @@ export class Props {
     this.aim = null;
     clearTimeout(this.holdT);
     document.body.classList.remove('aiming');
+  }
+
+  /** The pencil on its point, or flat on its side. */
+  setSide(side) {
+    this.side = !!side;
+    if (this.held !== 'pencil') this.pickUp('pencil', this.ptr?.x, this.ptr?.y);
+    this.app.ui.hint(side
+      ? 'On its side: shade over the paper and anything pressed into it stays white. On a backing sheet, that’s what was typed in front of it.'
+      : 'The pencil’s point: draw on the paper.', 'props', side ? 5200 : 1800);
+    this.app.toolrail?.sync();
   }
 
   /** The finger lifted (or the browser took it back). */
@@ -356,6 +371,8 @@ export class Props {
       mug: 'Slide it over the paper and let go to leave a ring. Rush it and it spills.',
       loupe: 'Slide it over the paper: it floats above your finger. Tap to change the magnification.',
       iron: 'Press it on a creased sheet and run it over the paper, or just tap. Each pass flattens it a little more; it never goes quite flat.',
+      lighter: 'Press and hold the flame to the sheet until it catches. Burnt is gone for good, but the ribbon keeps every letter (and a backing sheet, the dents).',
+      pencil: this.side ? `Shade over the paper with the side of the lead: anything pressed into it stays white. On a backing sheet, that's what was typed in front of it. ${RING}` : undefined,
     }[id === 'tape' ? 'marker' : id] ?? 'Draw on the paper: the tip is at the ring above your finger.'
       : id === 'stamp' ? 'Click the paper to stamp.'
       : id === 'marker' || id === 'tape' ? `Drag across the text to black it out, or ${click} a word.`
@@ -364,6 +381,8 @@ export class Props {
       : id === 'eraser' ? `Rub out a letter through the shield with a ${click}, or drag along a word. A faint ghost stays.`
       : id === 'loupe' ? `Move it over the paper. ${HAS_KEYBOARD ? 'Click' : 'Tap'} to change the magnification.`
       : id === 'iron' ? `Press it on a creased sheet and run it over the paper, or just ${click}. Each pass flattens it a little more; it never goes quite flat.`
+      : id === 'lighter' ? 'Hold the flame to the sheet until it catches. Burnt is gone for good, but the ribbon keeps every letter (and a backing sheet, the dents).'
+      : id === 'pencil' && this.side ? 'Shade over the paper with the side of the lead: anything pressed into it stays white. On a backing sheet, that’s what was typed in front of it. Alt+Shift+P puts it back on its point.'
       : 'Draw on the paper.';
     this.app.ui.hint(`${what} ${off}`, 'props', HAS_KEYBOARD ? 4500 : 7000);
     this.layout();
@@ -381,6 +400,8 @@ export class Props {
 
   putDown(quiet) {
     if (this.aim) this.endAim();
+    this.lighting = null;
+    if (this.held === 'pencil') this.side = false;
     if (this.ironing) this.endIron(true);
     this.puffs = [];
     if (this.stroke) this.endStroke(true);
@@ -412,6 +433,11 @@ export class Props {
       if (isDesk(A.tool) && !this.stroke && this.pagePoint(e.clientX, e.clientY)) { this.startStroke(e); return; }
     } else if (e.pointerType === 'touch' && this.held) return; // some other finger (the desk being moved)
     const x = e.clientX, y = e.clientY, now = performance.now();
+    if (this.lighting && e.pointerId === this.lighting.id) {
+      this.ptr = { x, y };
+      if (Math.hypot(x - this.lighting.x, y - this.lighting.y) > 18) this.stopLighting();
+      return;
+    }
     if (this.held === 'mug' && this.cup) { this.ptr = { x, y }; this.carryTo(this.cup, x, y, now); return; }
     if (this.stroke && e.pointerId === this.stroke.id) { this.extend(x, y, now); return; }
     if (this.redact && e.pointerId === this.redact.id) { this.moveRedact(x, y, now); return; }
@@ -429,6 +455,7 @@ export class Props {
 
   onUp(e, cancelled) {
     if (!this.shown) return;
+    if (this.lighting && e.pointerId === this.lighting.id) { this.stopLighting(); if (this.aim?.id === e.pointerId) this.endAim(); return; }
     if (this.aim && e.pointerId === this.aim.id) { this.touchUp(e, cancelled); return; }
     if (this.redact && e.pointerId === this.redact.id) { this.endRedact(cancelled); return; }
     if (this.paint && e.pointerId === this.paint.id) { this.endPaint(cancelled); return; }
@@ -502,6 +529,8 @@ export class Props {
         busy = true;
       }
       if (now - this.pressAt < 200) busy = true; // the stamp lifting off the paper
+      // A lighter's flame never keeps still; held to the paper, it's catching.
+      if (this.held === 'lighter') { busy = true; this.checkLighting(now); }
       if (this.puffs?.length) {
         // Steam from the iron, until the last wisp has gone.
         this.puffs = this.puffs.filter((p) => now - p.t < 700);
@@ -538,7 +567,8 @@ export class Props {
     if (this.held === 'stamp') this.drawHeldStamp(c, now);
     else if (this.held === 'eraser') { if (this.ptr) this.drawShield(c, this.ptr.x, this.ptr.y, !!this.paint); }
     else if (this.held === 'iron') { if (this.ptr) this.drawIron(c, this.ptr.x, this.ptr.y, !!this.ironing, now); }
-    else if (this.held && this.held !== 'tape' && this.held !== 'mug' && this.held !== 'loupe' && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke || !!this.redact || !!this.paint);
+    else if (this.held === 'lighter') { if (this.ptr) this.drawLighter(c, this.ptr.x, this.ptr.y, now, true); }
+    else if (this.held && this.held !== 'tape' && this.held !== 'mug' && this.held !== 'loupe' && this.held !== 'lighter' && this.ptr) this.drawHeld(c, this.held, this.ptr.x, this.ptr.y, !!this.stroke || !!this.redact || !!this.paint);
   }
 
   toolShadow(c, x, y, a, len, w, ox, oy, blur) {
@@ -589,4 +619,4 @@ export class Props {
 }
 
 // Each desk tool lives in its own file under desk/; they all work on the one Props instance.
-Object.assign(Props.prototype, IronTool, RedactionTools, CorrectionTools, LoupeTool, MugTool, PenTools);
+Object.assign(Props.prototype, IronTool, RedactionTools, CorrectionTools, LoupeTool, MugTool, PenTools, LighterTool);
