@@ -94,3 +94,30 @@ test('sealing a letter folds it in three and puts it in the letter tray, with th
   await page.locator('.tray-env').first().click();
   await expect(page.getByRole('button', { name: 'Open the envelope' })).toBeVisible();
 });
+
+test('while slow storage is at work, a thrown-away document crumples into a ball and its button says so', async ({ page }) => {
+  await open(page);
+  await type(page, 'A list.');
+  await js(page, () => { __platen.doc.title = 'Errands'; });
+  await page.keyboard.press('Alt+n');
+  await page.waitForFunction(() => __platen.doc.title !== 'Errands');
+  // Storage over a slow network: every call takes 600 ms.
+  await js(page, () => {
+    const a = __platen.store.adapter;
+    for (const k of ['getMeta', 'putMeta', 'getChunk', 'putChunk', 'putIndex', 'getText', 'putText']) {
+      const f = a[k].bind(a);
+      a[k] = async (...x) => { await new Promise((r) => setTimeout(r, 600)); return f(...x); };
+    }
+  });
+  await js(page, () => __platen.files.open('all'));
+  const row = page.locator('.fl-item').filter({ hasText: 'Errands' });
+  await row.getByRole('button', { name: 'More for “Errands”' }).click();
+  const btn = row.getByRole('button', { name: 'Throw it away' });
+  await btn.click();
+  await expect(row.locator('.crumple-ball')).toBeVisible();
+  await expect(row.locator('.btn.busy')).toHaveText(/Throwing it away/);
+  await expect(row.locator('.btn.busy')).toBeDisabled();
+  // Once it's in the bin: gone from the list, and the bin has it.
+  await expect(row).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator('.fp[data-place=bin] .fp-count')).toHaveText('1');
+});

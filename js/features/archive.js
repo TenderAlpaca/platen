@@ -258,8 +258,12 @@ export class Archive {
         purgeSheets(doc, pages);
         doc.archive = { ...(doc.archive || { place: 'desk', at: 0 }), binned: [] };
         doc._saved = 0;
+        doc.updated = Date.now();
         if (open) app.rederive();
       });
+      // The words kept for searching go too: they'd still find what was on those sheets.
+      app.search?.forget(d.id);
+      await this.store.dropText(d.id);
     }
     app.pagestack?.update();
     this.changed();

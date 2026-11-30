@@ -76,6 +76,7 @@ export const KEYMAP = [
   ['Documents', [
     { id: 'save', keys: [MOD, 'S'], label: 'Save now (it also saves by itself)', bind: [b('mod', 'KeyS')], global: true },
     { id: 'open', keys: [MOD, 'O'], label: 'Your files: desk, cabinet, shelf, letter tray, bin', bind: [b('mod', 'KeyO')], global: true },
+    { id: 'find', keys: [MOD, 'F'], label: 'Search your files', bind: [b('mod', 'KeyF')], global: true },
     { id: 'newDoc', keys: [ALT, 'N'], label: 'New document', bind: [b('alt', 'KeyN')] },
     { id: 'pdf', keys: [MOD, 'P'], label: 'Save as PDF', bind: [b('mod', 'KeyP')], global: true },
     { id: 'replay', keys: [ALT, 'H'], label: 'Replay the history of your typing', bind: [b('alt', 'KeyH')], global: true },

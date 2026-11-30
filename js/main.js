@@ -35,6 +35,7 @@ import { LineGauge } from './ui/gauge.js';
 import { keyOf } from './ui/shortcuts.js';
 import { Post } from './features/post.js';
 import { Speedo } from './ui/speedo.js';
+import { Search } from './features/search.js';
 import { Lessons } from './features/lessons.js';
 import { Archive } from './features/archive.js';
 import { Files } from './ui/files.js';
@@ -72,6 +73,7 @@ class App {
     this.speedo = new Speedo(this);
     this.lessons = new Lessons(this);
     this.archive = new Archive(this);
+    this.search = new Search(this);
     this.start = new StartScreen(this);
     this.files = new Files(this);
     this.stampTray = new StampTray(this);
@@ -336,7 +338,7 @@ class App {
     if (save) await this.saveNow();
     else this.store.saveIndexExtras({ last: doc.id });
     this.menu?.refresh();
-    this.menu?.isOpen && this.menu.renderDocs();
+    this.archive.changed();
     this.pagestack.update();
     this.hud.updateA11y();
   }
@@ -370,7 +372,7 @@ class App {
       await this.store.saveDoc(d, { pages: meta.pages, words: meta.words });
     }
     this.menu?.refresh();
-    this.menu?.renderDocs();
+    this.archive.changed();
   }
 
   async duplicateDoc(id) {
@@ -383,7 +385,7 @@ class App {
     copy.title = `${src.title} (copy)`;
     const d2 = new Derivation(copy);
     await this.store.saveDoc(copy, { pages: d2.state.pages.length, words: countWords(docText(d2.state)) });
-    this.menu?.renderDocs();
+    this.archive.changed();
     this.ui.toast(`Duplicated “${src.title}”`, { action: 'Open', onAction: () => this.openDocument(copy.id) });
   }
 
@@ -394,7 +396,6 @@ class App {
     this.audio.ensure();
     this.audio.crumple();
     await this.archive.throwAway(id);
-    this.menu?.renderDocs();
     this.menu?.refresh();
     this.ui.toast(`“${title}” is in the bin`, { action: 'Fish it out', ms: 8000, onAction: () => this.archive.fishOut(id) });
   }
@@ -421,6 +422,8 @@ class App {
       } catch { /* thumbnails are optional */ }
     }
     await this.store.saveDoc(this.doc, info);
+    // Leaving the machine (or put away): its words are kept for searching your files.
+    if (freshThumb) this.search?.remember(this.doc, S);
     this.updateBadges();
   }
 
@@ -910,6 +913,7 @@ class App {
         this.saveNow().then(() => this.ui.toast(this.store.backend === 'memory' ? 'This browser can’t keep documents here: export it from the menu' : 'Saved'));
         return;
       case 'open': if (this.replay.open) this.replay.close(); if (!this.loading) this.files.toggle('desk'); return;
+      case 'find': if (this.replay.open) this.replay.close(); if (!this.loading) this.files.find(); return;
       case 'newDoc': if (!this.loading) this.newDocument(); return;
       case 'pdf': this.exporter.run('PDF', () => this.exporter.pdf()); return;
       case 'mute':

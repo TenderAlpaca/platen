@@ -977,6 +977,15 @@ export function docText(state) {
   return livePages(state).map(({ pg }) => pageText(pg, lm)).join('\n\n\f\n\n').replace(/\n\n\f\n\n$/, '');
 }
 
+/**
+ * The text of every sheet, for searching: its index, its words, and whether it's still in the
+ * document (a thrown-away sheet stays in the bin until it's emptied, and can still be found there).
+ */
+export function sheetTexts(state) {
+  const lm = state.cfg.margins.l * MM;
+  return state.pages.map((pg, p) => ({ p, t: pageText(pg, lm), live: !state.discarded?.[p] }));
+}
+
 export function countWords(text) {
   const m = text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu);
   return m ? m.length : 0;

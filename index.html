@@ -776,6 +776,37 @@ body.files-open #topbar,body.files-open #rail,body.files-open #stack-tab,body.fi
 .ls-meta{display:block;font:400 var(--fs-s)/1.4 var(--sans);color:var(--ink-3)}
 .typed{font-family:var(--typed)}
 
+/* the search box, in the head */
+.files-find{display:flex;align-items:center;gap:8px;flex:0 1 250px;min-width:0;height:40px;padding:0 12px;border-radius:var(--r-pill);background:rgba(0,0,0,.28);border:1px solid var(--rule);color:var(--ink-3);cursor:text}
+.files-find:focus-within{border-color:rgba(226,177,60,.6);color:var(--ink-2)}
+.ff-icon svg{width:18px;height:18px;display:block}
+.files-q{flex:1;min-width:0;height:100%;padding:0;border:0;background:transparent;color:var(--ink);font:400 var(--fs-m)/1 var(--sans);outline:none}
+.files-q::placeholder{color:var(--ink-3)}
+.files-q::-webkit-search-cancel-button{filter:invert(.7)}
+
+/* all of them, and what a search finds: a list, newest first */
+.at-all{background:radial-gradient(90% 70% at 30% 0%,rgba(255,244,228,.04),transparent),linear-gradient(180deg,#2c241d,#211b16)}
+.flist{list-style:none;max-width:860px;margin:0 auto;padding:0}
+.fl-item{border-bottom:1px solid var(--rule)}
+.fl-item.in-bin .fl-thumb{filter:grayscale(.5) brightness(.8)}
+.fl-row{display:flex;align-items:flex-start;gap:6px}
+.fl-open{display:flex;flex:1;min-width:0;gap:16px;align-items:flex-start;padding:14px 6px;border:0;border-radius:var(--r-ctl);background:none;color:inherit;text-align:left;cursor:pointer}
+.fl-open:hover .fl-title{text-decoration:underline;text-decoration-color:var(--ink-3);text-underline-offset:3px}
+.fl-thumb{flex:none;width:46px;aspect-ratio:210/297;object-fit:cover;background:#efe9dc;border-radius:2px;box-shadow:0 3px 8px rgba(0,0,0,.4)}
+.fl-text{display:flex;flex-direction:column;gap:4px;min-width:0;padding-top:1px}
+.fl-title{font:700 var(--fs-b)/1.3 var(--typed);color:var(--ink);overflow-wrap:anywhere}
+.fl-meta{font:400 var(--fs-s)/1.4 var(--sans);color:var(--ink-3)}
+.fl-snip{display:block;margin-top:4px;font:400 var(--fs-s)/1.75 var(--sans);color:var(--ink-2)}
+.fl-sheet{margin-right:8px;font-weight:600;color:var(--ink-2)}
+/* What matched, as a strip of the paper it's typed on. */
+.fl-snip .typed{padding:1px 5px;border-radius:2px;background:#ebe5d8;color:#2a251e;font-size:13.5px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.flist mark{border-radius:2px;color:inherit;background:rgba(226,177,60,.42);box-shadow:0 0 0 1px rgba(226,177,60,.25)}
+.fl-snip mark{background:rgba(240,196,40,.6);box-shadow:none}
+.fl-more{font:400 var(--fs-s)/1.4 var(--sans);color:var(--ink-3)}
+.fl-more-btn{flex:none;margin-top:12px;color:var(--ink-2)}
+.fl-actions{display:flex;flex-wrap:wrap;gap:8px;padding:0 6px 14px 68px}
+.fl-status{max-width:860px;margin:0 auto 6px;padding:0 6px;font:400 var(--fs-m)/1.4 var(--sans);color:var(--ink-2)}
+
 /* the desk: what's in the machine, and loose sheets */
 .at-desk{background:radial-gradient(90% 70% at 30% 0%,rgba(255,244,228,.05),transparent),linear-gradient(180deg,#30271f,#241d17)}
 .machine-doc{display:flex;gap:24px;align-items:center;padding:18px;border-radius:var(--r-panel);background:rgba(0,0,0,.18);border:1px solid var(--rule)}
@@ -901,15 +932,66 @@ body.files-open #topbar,body.files-open #rail,body.files-open #stack-tab,body.fi
   #files{padding:0}
   .files-room{border-radius:0}
   .files-head{flex-wrap:wrap;padding:10px 10px 6px 16px}
-  .files-head h2{flex:1}
   .files-places{order:3;flex-basis:100%}
   .fp-name{display:none}
+  .files-head h2{flex:0 1 auto}
+  .files-find{flex:1 1 auto}
   .files-body{padding:18px 14px 26px}
+  .fl-open{gap:12px;padding:12px 2px}
+  .fl-thumb{width:38px}
+  .fl-open .crumple-ball{left:21px;top:39px}
+  .fl-actions{padding-left:52px}
   .machine-doc{flex-direction:column;align-items:flex-start}
   .rd-head{flex-wrap:wrap}
   .rd-actions{order:3;flex-basis:100%;justify-content:flex-start}
 }
 @media (prefers-reduced-motion:reduce){.rd-leaf{transition:none}.folder,.spine,.loose-sheet,.tray-env,.ball{transition:none}}
+/* Working on it: dots struck one after another, as a typist marks time. */
+.typed-dots{display:inline-flex;margin-left:.08em;font-family:var(--typed);font-weight:700;letter-spacing:.06em}
+.typed-dots i{font-style:normal;opacity:0;animation:dot1 1.5s infinite}
+.typed-dots i:nth-child(2){animation-name:dot2}
+.typed-dots i:nth-child(3){animation-name:dot3}
+@keyframes dot1{0%,8%{opacity:0}9%,78%{opacity:1}79%,100%{opacity:0}}
+@keyframes dot2{0%,26%{opacity:0}27%,78%{opacity:1}79%,100%{opacity:0}}
+@keyframes dot3{0%,44%{opacity:0}45%,78%{opacity:1}79%,100%{opacity:0}}
+.btn.busy{cursor:progress;opacity:1}
+.btn.busy:disabled{opacity:1}
+.btn.danger.busy{color:var(--ribbon-text)}
+
+/* Thrown away: it crumples up as it goes. */
+@keyframes crumple{
+  0%{transform:none;opacity:1;clip-path:inset(0 round 2px)}
+  45%{transform:scale(.62) rotate(-9deg);opacity:1;clip-path:inset(6% 4% 9% 5% round 26%)}
+  100%{transform:scale(.16) rotate(-38deg) translateY(40%);opacity:0;clip-path:inset(14% 12% 16% 10% round 50%)}
+}
+.md-sheet.crumpling .md-thumb,.fl-open.crumpling .fl-thumb,.rd-stage.crumpling .rd-page{animation:crumple .55s cubic-bezier(.45,0,.8,.45) forwards}
+.fl-open.crumpling .fl-text{opacity:.4;transition:opacity .3s}
+.fl-open.crumpling,.md-sheet.crumpling{pointer-events:none}
+.md-sheet,.fl-open,.rd-stage{position:relative}
+/* The ball it becomes, rocking a little while it's taken to the bin. */
+.crumple-ball{position:absolute;left:50%;top:50%;translate:-50% -50%;opacity:0;pointer-events:none;
+  animation:ballin .3s ease-out .4s forwards,ballrock 1.4s ease-in-out .75s infinite}
+.fl-open .crumple-ball{left:29px;top:46px}
+@keyframes ballin{from{opacity:0;transform:scale(.4) rotate(50deg)}to{opacity:1;transform:none}}
+@keyframes ballrock{0%,100%{transform:rotate(0)}30%{transform:rotate(-9deg) translateX(-2px)}65%{transform:rotate(7deg) translateX(2px)}}
+
+/* …and the bin rocks as it lands. */
+@keyframes binrock{0%,100%{transform:none}25%{transform:rotate(-12deg) translateY(-1px)}55%{transform:rotate(9deg)}80%{transform:rotate(-4deg)}}
+@keyframes countpop{0%{transform:scale(1)}35%{transform:scale(1.45)}100%{transform:scale(1)}}
+.fp.bump .fp-icon{animation:binrock .6s ease-out;transform-origin:50% 90%}
+.fp.bump .fp-count{animation:countpop .45s ease-out .15s;background:rgba(226,177,60,.35)}
+
+/* Emptied: everything in the bin sinks out of sight. */
+.basket.emptying .ball{animation:sink .6s cubic-bezier(.5,0,.9,.5) forwards;pointer-events:none}
+.basket.emptying .ball:nth-child(2n){animation-delay:.06s}.basket.emptying .ball:nth-child(3n){animation-delay:.12s}
+@keyframes sink{to{transform:translateY(60px) scale(.7);opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .typed-dots i{animation:none;opacity:1}
+  .md-sheet.crumpling .md-thumb,.fl-open.crumpling .fl-thumb,.rd-stage.crumpling .rd-page,.basket.emptying .ball{animation:none;opacity:0}
+  .crumple-ball{animation:none;opacity:1}
+  .fp.bump .fp-icon,.fp.bump .fp-count{animation:none}
+}
+
 
 /* ── Typing on a touch screen ─────────────────────────────────────────── */
 #kb-btn{display:none}
@@ -948,6 +1030,12 @@ body.touch.kb-up #kb-bar{display:flex;align-items:center;gap:2px;position:fixed;
 .kb-gap{flex:none;width:1px;height:24px;margin:0 2px;background:var(--rule)}
 .kb-hide{margin-left:auto}
 @media (min-width:600px){body.touch.kb-up #kb-bar{justify-content:center}.kb-hide{margin-left:12px}}
+/* The keyboard can't be measured (inside a frame on iOS): the same keys, under the top bar. */
+body.touch.kb-blind #kb-bar{display:flex;align-items:center;gap:2px;position:fixed;z-index:17;box-sizing:border-box;top:calc(max(10px,env(safe-area-inset-top)) + 52px);
+  left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));height:48px;padding:0 6px;border-radius:14px;
+  background:linear-gradient(180deg,#2c251f,#211b16);border:1px solid var(--glass-edge);box-shadow:0 8px 22px rgba(0,0,0,.45);overflow:hidden}
+@media (min-width:600px){body.touch.kb-blind #kb-bar{justify-content:center;left:50%;right:auto;translate:-50% 0;width:min(560px,calc(100vw - 16px))}}
+body.touch.kb-blind #kb-btn,body.touch.kb-blind #kb-undo{display:none}
 body.kb-up .holder-foot{display:none}
 </style>
 </head>

@@ -54,6 +54,7 @@ export class Props {
     this.lastMugTap = 0;
     this.aim = null;       // a finger on the desk with a tool in hand: where it pressed, how long ago
     this.holdT = 0;
+    this.holdMs = HOLD_MS;
     this.stage.addEventListener('pointermove', (e) => this.onMove(e));
     this.stage.addEventListener('pointerup', (e) => this.onUp(e, false));
     this.stage.addEventListener('pointercancel', (e) => this.onUp(e, true));
@@ -253,7 +254,7 @@ export class Props {
       try { navigator.vibrate?.(8); } catch { /* */ }
       this.app.audio.lever();
       this.draw();
-    }, HOLD_MS);
+    }, this.holdMs);
   }
 
   endAim() {

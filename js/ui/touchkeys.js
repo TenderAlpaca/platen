@@ -64,9 +64,21 @@ export class TouchKeys {
     document.querySelector('#ui').append(this.btn, this.undoBtn, this.bar);
     document.body.classList.toggle('touch', this.touch);
     const trap = app.input.trap;
-    trap.addEventListener('focus', () => this.sync());
+    trap.addEventListener('focus', () => {
+      this.sync();
+      // Inside a frame on iOS (an artifact page, an in-app browser) the keyboard can't be seen
+      // from here: the frame doesn't shrink for it. If none has shown by now, the keys go up top.
+      clearTimeout(this.blindT);
+      this.blindT = setTimeout(() => { if (this.touch && this.focused() && !this.up) { this.blind = true; this.sync(); } }, 900);
+    });
     // Losing the field closes the keyboard: the desk takes its room back straight away.
-    trap.addEventListener('blur', () => { if (this.reopening) return; this.want = false; this.setUp(false); });
+    trap.addEventListener('blur', () => {
+      if (this.reopening) return;
+      clearTimeout(this.blindT);
+      this.blind = false;
+      this.want = false;
+      this.setUp(false);
+    });
     const vv = window.visualViewport;
     const onVV = () => this.measure();
     (vv || window).addEventListener('resize', onVV);
@@ -153,6 +165,7 @@ export class TouchKeys {
     // The layout itself can shrink with the keyboard (Android resizes the page), so remember the tallest.
     this.baseline = Math.max(this.baseline, h, this.focused() ? 0 : innerHeight);
     const kb = this.touch && this.baseline - h > KB_MIN;
+    if (kb) this.blind = false;
     if (kb && !this.focused()) { this.setUp(false); return; }
     if (this.up && !kb && this.focused()) {
       // The keyboard went away but the field kept focus (Android's back gesture): let go of it,
@@ -172,6 +185,8 @@ export class TouchKeys {
   sync() {
     const f = this.focused() && this.touch;
     document.body.classList.toggle('touch-typing', f);
+    // A keyboard we can't measure: the keys sit under the top bar instead of on top of it.
+    document.body.classList.toggle('kb-blind', f && !this.up && !!this.blind);
     this.btn.setAttribute('aria-pressed', String(f && this.up));
     this.btn.setAttribute('aria-label', f && this.up ? 'Hide the keyboard' : 'Show the keyboard');
     this.btn.innerHTML = f && this.up ? ICON_DOWN : ICON;

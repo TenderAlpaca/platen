@@ -15,16 +15,21 @@ class DbAdapter {
   }
   idx() { return this.db.doc(`${this.root}/docs`); }
   meta(id) { return this.db.doc(`${this.root}/docs/${id}/meta`); }
+  text(id) { return this.db.doc(`${this.root}/docs/${id}/text`); }
   chunk(id, n) { return this.db.doc(`${this.root}/docs/${id}/pages/${n}/events`); }
   async getIndex() { const s = await this.idx().get(); return s.exists ? s.data() : null; }
   async putIndex(v) { await this.idx().set(v); }
   async getMeta(id) { const s = await this.meta(id).get(); return s.exists ? s.data() : null; }
   async putMeta(id, v) { await this.meta(id).set(v); }
+  async getText(id) { const s = await this.text(id).get(); return s.exists ? s.data() : null; }
+  async putText(id, v) { await this.text(id).set(v); }
+  async delText(id) { await this.text(id).delete(); }
   async getChunk(id, n) { const s = await this.chunk(id, n).get(); return s.exists ? s.data().e : null; }
   async putChunk(id, n, e) { await this.chunk(id, n).set({ n, e }); }
   async delDoc(id, chunks) {
     for (let n = 0; n < chunks; n++) await this.chunk(id, n).delete();
     await this.meta(id).delete();
+    await this.text(id).delete().catch(() => {});
   }
   async getPrefs() { const s = await this.db.doc(`${this.root}/prefs`).get(); return s.exists ? s.data() : null; }
   async putPrefs(p) { await this.db.doc(`${this.root}/prefs`).set(p); }
@@ -58,9 +63,12 @@ class IdbAdapter {
   putIndex(v) { return this.put('kv', 'index', v); }
   getMeta(id) { return this.get('meta', id); }
   putMeta(id, v) { return this.put('meta', id, v); }
+  getText(id) { return this.get('meta', `text:${id}`); }
+  putText(id, v) { return this.put('meta', `text:${id}`, v); }
+  delText(id) { return this.del('meta', `text:${id}`); }
   async getChunk(id, n) { const v = await this.get('chunks', `${id}:${n}`); return v ? v.e : null; }
   putChunk(id, n, e) { return this.put('chunks', `${id}:${n}`, { n, e }); }
-  async delDoc(id, chunks) { for (let n = 0; n < chunks; n++) await this.del('chunks', `${id}:${n}`); await this.del('meta', id); }
+  async delDoc(id, chunks) { for (let n = 0; n < chunks; n++) await this.del('chunks', `${id}:${n}`); await this.del('meta', id); await this.del('meta', `text:${id}`); }
   getPrefs() { return this.get('kv', 'prefs'); }
   putPrefs(p) { return this.put('kv', 'prefs', p); }
 }
@@ -72,9 +80,12 @@ class MemoryAdapter {
   async putIndex(v) { this.m.set('index', structuredClone(v)); }
   async getMeta(id) { return this.m.get('meta:' + id) || null; }
   async putMeta(id, v) { this.m.set('meta:' + id, structuredClone(v)); }
+  async getText(id) { return this.m.get('text:' + id) || null; }
+  async putText(id, v) { this.m.set('text:' + id, structuredClone(v)); }
+  async delText(id) { this.m.delete('text:' + id); }
   async getChunk(id, n) { return this.m.get(`c:${id}:${n}`) || null; }
   async putChunk(id, n, e) { this.m.set(`c:${id}:${n}`, e.slice()); }
-  async delDoc(id, chunks) { for (let n = 0; n < chunks; n++) this.m.delete(`c:${id}:${n}`); this.m.delete('meta:' + id); }
+  async delDoc(id, chunks) { for (let n = 0; n < chunks; n++) this.m.delete(`c:${id}:${n}`); this.m.delete('meta:' + id); this.m.delete('text:' + id); }
   async getPrefs() { return this.m.get('prefs') || null; }
   async putPrefs(p) { this.m.set('prefs', structuredClone(p)); }
 }
@@ -150,8 +161,9 @@ export class Store {
     const meta = await withTimeout(this.adapter.getMeta(id), LOAD_TIMEOUT, null);
     if (!meta) return null;
     const events = [];
-    for (let n = 0; n < (meta.chunkCount || 0); n++) {
-      const e = await withTimeout(this.adapter.getChunk(id, n), LOAD_TIMEOUT, null);
+    // All the chunks at once: one round trip's wait rather than one per chunk.
+    const chunks = await Promise.all(Array.from({ length: meta.chunkCount || 0 }, (_, n) => withTimeout(this.adapter.getChunk(id, n), LOAD_TIMEOUT, null)));
+    for (const e of chunks) {
       if (!e) break;
       for (const t of e) events.push(decodeEvent(t));
     }
@@ -208,6 +220,11 @@ export class Store {
   }
 
   async getMeta(id) { try { return await this.adapter.getMeta(id); } catch { return null; } }
+
+  // The words on a document's sheets, kept apart from it for searching (see features/search.js).
+  async getText(id) { try { return await withTimeout(this.adapter.getText(id), LOAD_TIMEOUT, null); } catch { return null; } }
+  putText(id, v) { return this.enqueue(() => this.adapter.putText(id, v).catch(() => {})); }
+  dropText(id) { return this.enqueue(() => this.adapter.delText(id).catch(() => {})); }
 
   deleteDoc(id) {
     return this.enqueue(async () => {

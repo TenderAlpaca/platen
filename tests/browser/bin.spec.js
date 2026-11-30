@@ -60,7 +60,8 @@ test('a whole document thrown away can be fished out, crumpled', async ({ page }
   await js(page, () => __platen.files.open('desk'));
   await page.locator('.md-actions').getByRole('button', { name: 'Throw it away' }).click();
   await expect.poll(() => js(page, (d) => __platen.store.index.docs[d]?.archive?.place, id)).toBe('bin');
-  expect(await js(page, (d) => __platen.doc.id !== d, id)).toBe(true);
+  // A fresh sheet goes in the machine once it's gone.
+  await expect.poll(() => js(page, (d) => __platen.doc.id !== d, id)).toBe(true);
   await page.locator('.fp[data-place=bin]').click();
   await page.locator('.ball').first().click();
   await page.locator('.rd-actions').getByRole('button', { name: 'Fish it out' }).click();

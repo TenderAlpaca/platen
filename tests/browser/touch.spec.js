@@ -110,7 +110,8 @@ test('a tool works at a ring above the finger; a quick tap acts right under it',
   const f = await finger(page);
 
   // Fluid, aimed: the finger lands below and left, slides until the ring is on the r, lets go.
-  await js(page, () => __platen.props.pickUp('fluid'));
+  // (A slow machine mustn't take a pause between events for holding still.)
+  await js(page, () => { __platen.props.pickUp('fluid'); __platen.props.holdMs = 60_000; });
   let p = await at(page, 'r');
   const start = { x: p.x - 18, y: p.y + LIFT };
   await f.down(start.x, start.y);
@@ -122,7 +123,7 @@ test('a tool works at a ring above the finger; a quick tap acts right under it',
   expect(await text(page)).toMatch(/b own/);
 
   // The marker, a quick tap on a word: that word, under the finger.
-  await js(page, () => __platen.props.pickUp('marker'));
+  await js(page, () => { __platen.props.pickUp('marker'); __platen.props.holdMs = 320; });
   p = await at(page, 'd');
   await page.touchscreen.tap(p.x, p.y);
   await idle(page);
@@ -169,4 +170,28 @@ test('on a touchscreen the loupe changes magnification on a tap, not when you sl
   expect(lens.y + lens.height).toBeLessThan(560);
   await page.touchscreen.tap(240, 560);
   expect(await mag()).toBe((m0 + 1) % 3);
+});
+
+test('when the keyboard can’t be measured (inside a frame on iOS), the keys sit under the top bar', async ({ page }) => {
+  await open(page, { click: false });
+  // The page doesn't shrink: as in an artifact frame on an iPhone, the keyboard is invisible from here.
+  await page.locator('#kb-btn').tap();
+  const bar = page.locator('#kb-bar');
+  await expect(bar).toBeVisible();
+  const box = await bar.boundingBox();
+  const top = await page.locator('#topbar').boundingBox();
+  expect(box.y).toBeGreaterThanOrEqual(top.y + top.height - 2);
+  expect(box.y).toBeLessThan(140);
+  await page.keyboard.insertText('Dear sir');
+  await idle(page);
+  await bar.getByRole('button', { name: 'White out the last word', exact: true }).tap();
+  await idle(page);
+  expect((await text(page)).trim()).toBe('Dear');
+  // A keyboard that does show up after all takes the keys back down to it.
+  await page.setViewportSize(KB);
+  await expect.poll(() => js(page, () => __platen.touchKeys.up)).toBe(true);
+  await expect(page.locator('body')).not.toHaveClass(/kb-blind/);
+  expect((await bar.boundingBox()).y).toBeGreaterThan(300);
+  await bar.getByRole('button', { name: 'Hide the keyboard' }).tap();
+  await expect(bar).toBeHidden();
 });

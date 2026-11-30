@@ -1,8 +1,9 @@
 // Your files: the office around the typewriter. Five places a document can be —
 // on the desk, in the filing cabinet, on the shelf (binders, and the books they become),
-// in the letter tray, in the bin — each shown in its own material. Anything can be
-// picked up and read through without putting it in the machine; the reader is also
-// where you act on it.
+// in the letter tray, in the bin — each shown in its own material, and All of them as one
+// list, newest first. The search box finds a word anywhere: in a title or on any sheet.
+// Anything can be picked up and read through without putting it in the machine; the
+// reader is also where you act on it.
 
 import { el, fmtDateTime, hash32, mulberry32, makeCanvas, clamp } from '../util.js';
 import { Derivation, livePages, isPunched, pageText } from '../model.js';
@@ -13,6 +14,8 @@ import { PAPERS } from '../profiles.js';
 
 const S = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`;
 const ICONS = {
+  // Everything: a stack of sheets, squared up.
+  all: S('<rect x="6" y="3.5" width="12.5" height="16" rx=".8"/><path d="M4 6.5v14.2a.8.8 0 0 0 .8.8H16"/><path d="M9 8h6.5M9 11h6.5M9 14h4.5"/>'),
   // Loose sheets, one askew.
   desk: S('<path d="M6.5 5.5h9l2.5 2.5v11.5H6.5z"/><path d="M4.2 8.3 11 4.6l.7 1.3" /><path d="M9 11h6.5M9 14h6.5M9 17h4"/>'),
   // A three-drawer cabinet, a label holder and a pull on each drawer.
@@ -24,8 +27,11 @@ const ICONS = {
   // A wastepaper basket with a ball of paper in it.
   bin: S('<path d="M5 8h14l-1.5 12.2a1 1 0 0 1-1 .8h-9a1 1 0 0 1-1-.8z"/><path d="M8.4 11.5l.6 6.5M12 11.5v6.5M15.6 11.5l-.6 6.5"/><path d="M9.6 6.8c-.3-1.8 1.3-3.3 3-2.9 1.4.3 2.6 1.4 2.1 2.9"/>'),
 };
-const PLACES = ['desk', 'cabinet', 'shelf', 'tray', 'bin'];
+const PLACES = ['all', 'desk', 'cabinet', 'shelf', 'tray', 'bin'];
+const TAB_NAMES = { all: 'All', ...PLACE_NAMES };
+const SEARCH_ICON = S('<circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/>');
 const EMPTY = {
+  all: 'Nothing here yet. What you type is kept as you go.',
   desk: 'Nothing else on the desk.',
   cabinet: 'The cabinet is empty. Put a document away with “File it” and it gets a folder here.',
   shelf: 'No binders yet. Put a document in a binder and the punch makes its holes; bind a binder and it becomes a book.',
@@ -34,6 +40,63 @@ const EMPTY = {
 };
 
 const svgSpan = (cls, svg) => { const s = el('span', { class: cls }); s.innerHTML = svg; return s; };
+
+/** Three dots struck one after another, the way a typist marks time: something's being done. */
+export const typedDots = () => el('span', { class: 'typed-dots', 'aria-hidden': 'true' }, el('i', { text: '.' }), el('i', { text: '.' }), el('i', { text: '.' }));
+
+/**
+ * A button's action. If it takes more than a moment (saved documents can be slow to fetch and
+ * write back), the button says what's happening, with the dots, and can't be pressed twice.
+ */
+function act(btn, fn, busy) {
+  if (btn.disabled) return undefined;
+  const r = fn();
+  if (!busy) return r; // it asks something first (a dialog): nothing to wait on here
+  if (!r || typeof r.then !== 'function') return r;
+  const was = [...btn.childNodes];
+  btn.disabled = true;
+  btn.setAttribute('aria-busy', 'true');
+  let shown = false;
+  const t = setTimeout(() => {
+    if (!btn.isConnected) return;
+    shown = true;
+    btn.classList.add('busy');
+    btn.replaceChildren(el('span', { text: busy }), typedDots());
+  }, 120);
+  return r.catch(() => {}).finally(() => {
+    clearTimeout(t);
+    if (shown) btn.replaceChildren(...was);
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    btn.classList.remove('busy');
+  });
+}
+
+/** A small button whose action may take a moment; `busy` says what's happening meanwhile (none: it asks first). */
+const button = (label, fn, cls = '', busy) => {
+  const b = el('button', { class: `btn small ${cls}`, type: 'button' }, label);
+  b.addEventListener('click', () => act(b, fn, busy));
+  return b;
+};
+
+/**
+ * Thrown away: it crumples up into a ball, which sits there rocking until it's gone (and if it
+ * didn't go, the sheet smooths out again). `px`: the ball's size.
+ */
+const crumpling = (target, fn, px = 84) => () => {
+  let ball = null;
+  if (target) {
+    target.classList.add('crumpling');
+    const dev = Math.round(px * Math.min(2, devicePixelRatio || 1));
+    ball = paperBall((Math.random() * 4294967296) >>> 0, dev);
+    ball.classList.add('crumple-ball');
+    ball.style.width = ball.style.height = `${px}px`;
+    ball.setAttribute('aria-hidden', 'true');
+    target.append(ball);
+  }
+  const r = fn();
+  return Promise.resolve(r).finally(() => { target?.classList.remove('crumpling'); ball?.remove(); });
+};
 const sheetsText = (n) => `${n || 1} ${n === 1 || !n ? 'sheet' : 'sheets'}`;
 const dayText = (t) => (t ? fmtDateTime(t) : '');
 
@@ -49,7 +112,7 @@ export class Files {
     for (const p of PLACES) {
       const count = el('span', { class: 'fp-count' });
       const b = el('button', { class: 'fp', type: 'button', role: 'tab', 'aria-selected': 'false', 'data-place': p, onclick: () => this.show(p) },
-        svgSpan('fp-icon', ICONS[p]), el('span', { class: 'fp-name', text: PLACE_NAMES[p] }), count);
+        svgSpan('fp-icon', ICONS[p]), el('span', { class: 'fp-name', text: TAB_NAMES[p] }), count);
       b.addEventListener('keydown', (e) => {
         if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
         e.preventDefault();
@@ -60,15 +123,56 @@ export class Files {
       this.tabs.set(p, { btn: b, count });
       nav.append(b);
     }
+    // Search: titles and every sheet, as you type.
+    this.query = '';
+    this.q = el('input', { type: 'search', class: 'files-q', placeholder: 'Search your files', 'aria-label': 'Search your files: titles and everything typed',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search' });
+    let qt = 0;
+    this.q.addEventListener('input', () => {
+      clearTimeout(qt);
+      qt = setTimeout(() => this.setQuery(this.q.value), 110);
+    });
+    this.q.addEventListener('keydown', (e) => {
+      // Down from the box: into the results.
+      if (e.key === 'ArrowDown' || (e.key === 'Enter' && this.query)) { e.preventDefault(); this.body.querySelector('[data-id]')?.focus(); }
+    });
+    const find = el('label', { class: 'files-find' }, svgSpan('ff-icon', SEARCH_ICON), this.q);
     this.body = el('div', { class: 'files-body', role: 'tabpanel' });
     this.root = el('div', { id: 'files', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Your files', hidden: true },
       el('div', { class: 'files-room' },
-        el('div', { class: 'files-head' }, el('h2', { text: 'Your files' }), nav, this.closeBtn),
+        el('div', { class: 'files-head' }, el('h2', { text: 'Your files' }), nav, find, this.closeBtn),
         this.body));
     document.querySelector('#ui').append(this.root);
     this.root.addEventListener('pointerdown', (e) => { if (e.target === this.root) this.close(); });
     this.reader = new Reader(app, this);
     app.archive.onChange(() => { if (this.isOpen) this.render(); });
+  }
+
+  /** Open on the search box (Ctrl+F), with q in it if given. */
+  find(q) {
+    if (!this.isOpen) this.open(this.place);
+    if (this.reader.isOpen) this.reader.close(true);
+    if (q != null) { this.q.value = q; this.setQuery(q); }
+    this.q.focus();
+    this.q.select();
+  }
+
+  setQuery(q) {
+    q = q.trim();
+    if (q === this.query) return;
+    this.query = q;
+    if (!q) this.app.search.cancel();
+    this.render();
+  }
+
+  /** A letter typed with nothing focused goes into the search box (a key the room doesn't use). */
+  takeKey(e) {
+    if (!this.isOpen || this.reader.isOpen || this.app.dialogs.open || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (document.activeElement === this.q || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '')) return false;
+    if (e.key === '/') { e.preventDefault(); this.q.focus(); return true; }
+    if ([...e.key].length !== 1 || e.key === ' ') return false;
+    this.q.focus(); // the letter lands in the box
+    return true;
   }
 
   open(place = this.place, focusId) {
@@ -96,28 +200,111 @@ export class Files {
 
   toggle(place) { if (this.isOpen) this.close(); else this.open(place); }
 
-  /** Esc: the reader first, then the room. */
-  escape() { if (this.reader.isOpen) this.reader.close(); else this.close(); }
+  /** Esc: the reader first, then the search, then the room. */
+  escape() {
+    if (this.reader.isOpen) this.reader.close();
+    else if (this.query || this.q.value) { this.q.value = ''; this.setQuery(''); this.q.focus(); }
+    else this.close();
+  }
 
   show(place, focusId) {
     if (place !== this.place && place === 'cabinet' && this.isOpen) this.app.audio.drawer?.(true);
     this.place = place;
-    for (const [p, t] of this.tabs) t.btn.setAttribute('aria-selected', String(p === place));
+    // A place picked: the search steps aside.
+    if (this.query) { this.q.value = ''; this.query = ''; this.app.search.cancel(); }
     this.render(focusId);
   }
 
   counts() {
     const A = this.app.archive;
-    return { desk: A.in('desk').length, cabinet: A.in('cabinet').length, shelf: A.in('shelf').length, tray: A.in('tray').length, bin: A.in('bin').length + A.binnedSheets().length };
+    return { all: A.all().filter((d) => placeOf(d) !== 'bin').length, desk: A.in('desk').length, cabinet: A.in('cabinet').length, shelf: A.in('shelf').length, tray: A.in('tray').length, bin: A.in('bin').length + A.binnedSheets().length };
   }
 
   render(focusId) {
     const c = this.counts();
-    for (const [p, t] of this.tabs) t.count.textContent = c[p] ? String(c[p]) : '';
-    const f = { desk: () => this.renderDesk(), cabinet: () => this.renderCabinet(), shelf: () => this.renderShelf(), tray: () => this.renderTray(), bin: () => this.renderBin() }[this.place];
+    // Something went in the bin: it rocks as it lands.
+    if (this.lastBin != null && c.bin > this.lastBin && !this.app.reducedMotion) {
+      const bt = this.tabs.get('bin').btn;
+      bt.classList.remove('bump'); void bt.offsetWidth; bt.classList.add('bump');
+    }
+    this.lastBin = c.bin;
+    for (const [p, t] of this.tabs) {
+      t.count.textContent = c[p] ? String(c[p]) : '';
+      t.btn.setAttribute('aria-selected', String(!this.query && p === this.place));
+    }
+    if (this.query) { this.renderSearch(); return; }
+    const f = { all: () => this.renderAll(), desk: () => this.renderDesk(), cabinet: () => this.renderCabinet(), shelf: () => this.renderShelf(), tray: () => this.renderTray(), bin: () => this.renderBin() }[this.place];
     this.body.className = `files-body at-${this.place}`;
     this.body.replaceChildren(...f());
     if (focusId) requestAnimationFrame(() => this.body.querySelector(`[data-id="${focusId}"]`)?.focus());
+  }
+
+  // ── all of them, and what a search finds ────────────────────────────
+  /** Where a document is, in a few words. */
+  whereText(d) {
+    if (d.id === this.app.doc.id && placeOf(d) === 'desk') return 'In the machine';
+    return {
+      desk: 'On the desk', cabinet: 'In the filing cabinet',
+      shelf: d.archive?.kind === 'book' ? 'A book on the shelf' : 'In a binder on the shelf',
+      tray: 'Sealed in the letter tray', bin: 'In the bin',
+    }[placeOf(d)];
+  }
+
+  renderAll() {
+    const docs = this.app.archive.all().filter((d) => placeOf(d) !== 'bin').sort((a, b) => (b.open ? 1 : 0) - (a.open ? 1 : 0) || (b.updated || 0) - (a.updated || 0));
+    if (!docs.length) return [this.empty('all')];
+    return [el('ul', { class: 'flist', 'aria-label': 'All your documents, newest first' }, ...docs.map((d) => this.docRow(d)))];
+  }
+
+  renderSearch() {
+    const q = this.query;
+    this.body.className = 'files-body at-all searching';
+    const status = el('p', { class: 'fl-status', role: 'status', 'aria-live': 'polite' }, 'Looking', typedDots());
+    const list = el('ul', { class: 'flist', 'aria-label': `Found for “${q}”` });
+    this.body.replaceChildren(status, list);
+    this.app.search.run(q, (results, left) => {
+      if (this.query !== q || !this.isOpen) return;
+      const focused = document.activeElement?.closest?.('.flist [data-id]')?.dataset.id;
+      list.replaceChildren(...results.map((m) => this.docRow(m.entry, m)));
+      if (focused) list.querySelector(`[data-id="${focused}"]`)?.focus({ preventScroll: true });
+      const n = results.length;
+      const found = n ? `${n} ${n === 1 ? 'document' : 'documents'}` : `Nothing in your files has “${q}” in it`;
+      if (left) status.replaceChildren(`${found} so far, still reading ${left} more`, typedDots());
+      else status.textContent = n ? found : `${found}.`;
+    });
+  }
+
+  /** One document as a row of the list: open it to read; the ⋯ has the rest. With a search, what matched. */
+  docRow(d, m) {
+    const app = this.app, inBin = placeOf(d) === 'bin';
+    const marked = (segs) => segs.map((s) => (s.hit ? el('mark', { text: s.text }) : s.text));
+    const lines = [
+      el('span', { class: 'fl-title' }, ...(m ? marked(m.title) : [d.title || 'Untitled'])),
+      el('span', { class: 'fl-meta', text: `${this.whereText(d)}. ${sheetsText(d.pages)}, ${(d.words || 0).toLocaleString('en-GB')} words, ${dayText(d.updated)}` }),
+    ];
+    const sh = m?.sheet;
+    if (sh) {
+      const label = sh.bin ? 'A sheet in the bin' : (d.pages || 1) > 1 ? `Sheet ${sh.n}` : '';
+      lines.push(el('span', { class: 'fl-snip' },
+        label ? el('span', { class: 'fl-sheet', text: label }) : null,
+        el('span', { class: 'typed' }, sh.cutStart ? '…' : '', ...marked(sh.segs), sh.cutEnd ? '…' : '')));
+      if (m.more) lines.push(el('span', { class: 'fl-more', text: `And on ${m.more} more ${m.more === 1 ? 'sheet' : 'sheets'}` }));
+    }
+    // A sheet that's been thrown away opens on its own, as it does from the bin.
+    const read = () => (sh?.bin && !inBin ? this.reader.open(d, { sheet: sh.p }) : this.reader.open(d, { at: sh?.p }));
+    const openBtn = el('button', { class: 'fl-open', type: 'button', 'data-id': d.id, 'aria-label': `Read “${d.title || 'Untitled'}”${sh ? `, ${sh.bin ? 'the sheet in the bin' : `at sheet ${sh.n}`}` : ''}`, onclick: read },
+      this.thumbImg(d, 'fl-thumb'), el('span', { class: 'fl-text' }, ...lines));
+    const li = el('li', { class: `fl-item${inBin ? ' in-bin' : ''}` });
+    // (The ball a thrown-away row crumples into goes where its picture was.)
+    const actions = el('div', { class: 'fl-actions', hidden: true },
+      ...(inBin
+        ? [button('Fish it out', async () => { await app.archive.fishOut(d.id); app.ui.toast('Fished out, crumpled. The iron on the tool rail flattens it.', { ms: 3600 }); }, '', 'Fishing it out')]
+        : [button('Rename', () => app.renameDoc(d.id)), button('Make a copy', () => app.duplicateDoc(d.id), '', 'Copying'),
+          button('Throw it away', crumpling(openBtn, () => app.deleteDoc(d.id), 36), 'danger', 'Throwing it away')]));
+    const more = el('button', { class: 'btn icon fl-more-btn', type: 'button', 'aria-label': `More for “${d.title || 'Untitled'}”`, 'aria-expanded': 'false',
+      onclick: () => { actions.hidden = !actions.hidden; more.setAttribute('aria-expanded', String(!actions.hidden)); } }, '⋯');
+    li.append(el('div', { class: 'fl-row' }, openBtn, more), actions);
+    return li;
   }
 
   /** The first sheet's picture, from the saved document (the open one's is current). */
@@ -138,18 +325,19 @@ export class Files {
     const cur = { ...app.store.index.docs[app.doc.id], id: app.doc.id, title: app.doc.title, archive: app.doc.archive };
     const kind = cur.archive?.kind;
     const binder = kind === 'binder';
-    const act = (label, fn, cls = '') => el('button', { class: `btn small ${cls}`, type: 'button', onclick: fn }, label);
+    const act = button;
+    const sheet = el('button', { class: 'md-sheet', type: 'button', 'data-id': cur.id, 'aria-label': `Read “${cur.title}”`, onclick: () => this.reader.open(cur) }, this.thumbImg(cur, 'md-thumb'));
     const inMachine = el('section', { class: 'machine-doc', 'aria-label': 'In the machine' },
-      el('button', { class: 'md-sheet', type: 'button', 'data-id': cur.id, 'aria-label': `Read “${cur.title}”`, onclick: () => this.reader.open(cur) }, this.thumbImg(cur, 'md-thumb')),
+      sheet,
       el('div', { class: 'md-text' },
         el('p', { class: 'md-where', text: 'In the machine' }),
         el('h3', { class: 'md-title', text: cur.title || 'Untitled' }),
         el('p', { class: 'md-meta', text: `${sheetsText(cur.pages)}, ${(cur.words || 0).toLocaleString('en-GB')} words` }),
         el('div', { class: 'md-actions' },
-          act('File it', () => this.put(cur.id, 'cabinet')),
-          act(binder ? 'Back in its binder' : 'Put it in a binder', () => (binder ? this.put(cur.id, 'binder', cur.archive?.cover) : this.binderDialog(cur))),
+          act('File it', () => this.put(cur.id, 'cabinet'), '', 'Filing it'),
+          binder ? act('Back in its binder', () => this.put(cur.id, 'binder', cur.archive?.cover), '', 'Punching') : act('Put it in a binder', () => this.binderDialog(cur)),
           act('Seal it in an envelope', () => { this.close(); app.post.envelope(); }),
-          ...this.throwButtons(cur.id, app.state, app.viewPage, act))));
+          ...this.throwButtons(cur.id, app.state, app.viewPage, act, sheet))));
     const others = A.in('desk').filter((d) => d.id !== app.doc.id);
     const rng = mulberry32(7);
     const loose = el('div', { class: 'loose' }, ...others.map((d) => {
@@ -256,8 +444,10 @@ export class Files {
       ...docs.map((d) => this.ball(d.id, 1 + Math.min(d.pages || 1, 8) * 0.08, d.title || 'Untitled', sheetsText(d.pages), () => this.reader.open(d))),
       ...sheets.map((s) => this.ball(`${s.doc.id}:${s.page}`, 0.86, s.doc.title || 'Untitled', `One sheet, ${dayText(s.t)}`, () => this.reader.open(s.doc, { sheet: s.page }))),
     ];
-    const empty = el('button', { class: 'btn small danger', type: 'button', onclick: () => this.emptyBin() }, 'Empty the bin');
-    return [el('div', { class: 'basket' }, ...balls), el('div', { class: 'bin-foot' }, el('p', { class: 'files-note', text: 'Fish anything out and it comes back crumpled; the iron on the tool rail flattens it again. Emptying the bin deletes it for good.' }), empty)];
+    const basket = el('div', { class: 'basket' }, ...balls);
+    const empty = el('button', { class: 'btn small danger', type: 'button' }, 'Empty the bin');
+    empty.addEventListener('click', () => this.emptyBin(basket, empty));
+    return [basket, el('div', { class: 'bin-foot' }, el('p', { class: 'files-note', text: 'Fish anything out and it comes back crumpled; the iron on the tool rail flattens it again. Emptying the bin deletes it for good.' }), empty)];
   }
 
   ball(key, size, title, meta, onclick) {
@@ -274,12 +464,15 @@ export class Files {
       el('span', { class: 'ls-title', text: title }), el('span', { class: 'ls-meta', text: meta }));
   }
 
-  async emptyBin() {
+  async emptyBin(basket, btn) {
     const app = this.app;
     const n = this.counts().bin;
+    if (btn?.disabled) return;
     const ok = await app.dialogs.confirm('Empty the bin?', `${n === 1 ? 'The one thing' : `All ${n} things`} in it will be gone for good.`, 'Empty the bin', true);
     if (!ok) return;
+    if (btn?.isConnected) { btn.disabled = true; btn.classList.add('busy'); btn.replaceChildren(el('span', { text: 'Emptying the bin' }), typedDots()); }
     app.audio.crumple();
+    basket?.classList.add('emptying');
     await app.archive.emptyBin();
     app.ui.toast('The bin is empty', { ms: 2400 });
   }
@@ -288,11 +481,12 @@ export class Files {
    * One sheet, or the whole document. With a single sheet there's only the one choice.
    * `page` is the sheet in view (its index in the document).
    */
-  throwButtons(id, S, page, act) {
+  throwButtons(id, S, page, act, target) {
     const live = livePages(S);
-    if (live.length < 2) return [act('Throw it away', () => this.put(id, 'bin'), 'danger')];
+    const all = act(live.length < 2 ? 'Throw it away' : 'Throw it all away', crumpling(target, () => this.put(id, 'bin')), 'danger', 'Throwing it away');
+    if (live.length < 2) return [all];
     const n = live.find((p) => p.i === page)?.n ?? 1;
-    return [act(`Throw sheet ${n} away`, () => this.throwSheet(id, page, n), 'danger'), act('Throw it all away', () => this.put(id, 'bin'), 'danger')];
+    return [act(`Throw sheet ${n} away`, crumpling(target, () => this.throwSheet(id, page, n)), 'danger', 'Throwing it away'), all];
   }
 
   async throwSheet(id, page, n) {
@@ -447,7 +641,7 @@ class Reader {
     addEventListener('resize', () => { if (this.isOpen) this.layout(); });
   }
 
-  async open(entry, { sheet } = {}) {
+  async open(entry, { sheet, at } = {}) {
     const app = this.app;
     this.entry = entry;
     this.sheetOnly = sheet;
@@ -456,7 +650,7 @@ class Reader {
     this.titleEl.textContent = entry.title || 'Untitled';
     this.whereEl.textContent = '';
     this.actionsEl.replaceChildren();
-    this.stage.replaceChildren(el('p', { class: 'rd-loading', text: 'Picking it up…' }));
+    this.stage.replaceChildren(el('p', { class: 'rd-loading' }, 'Picking it up', typedDots()));
     this.cache = new Map();
     const doc = entry.id === app.doc.id ? app.doc : await app.store.loadDoc(entry.id).catch(() => null);
     if (!this.isOpen || this.entry !== entry) return;
@@ -469,6 +663,9 @@ class Reader {
     this.book = this.place === 'shelf' && doc.archive?.kind === 'book';
     this.binder = this.place === 'shelf' && doc.archive?.kind === 'binder';
     this.i = this.book ? -1 : 0; // a book starts closed
+    // Straight to a sheet (from a search): in a book, the spread it's on.
+    const k = at != null ? this.pages.findIndex((pg) => pg.idx === at) : -1;
+    if (k > 0 || (k === 0 && this.book)) this.i = this.book ? Math.floor((k + 1) / 2) : k;
     this.renderHead();
     this.layout();
     requestAnimationFrame(() => this.nextBtn.focus({ preventScroll: true }));
@@ -497,7 +694,7 @@ class Reader {
   renderHead() {
     const app = this.app, d = this.doc, F = this.files, A = app.archive, id = d.id;
     const a = d.archive || {};
-    const b = (label, fn, cls = '') => el('button', { class: `btn small ${cls}`, type: 'button', onclick: fn }, label);
+    const b = button;
     const where = {
       desk: d === app.doc ? 'In the machine' : 'On the desk',
       cabinet: `In the filing cabinet, filed ${dayText(a.at)}`,
@@ -507,28 +704,39 @@ class Reader {
     }[this.place];
     this.whereEl.textContent = where;
     const out = [];
-    const takeOut = (label) => b(label, async () => { F.close(); await A.takeOut(id); }, 'primary');
+    // Out to the machine: the room stays up, saying so, until it's there.
+    const takeOut = (label, busy = 'Taking it out') => b(label, async () => { await A.takeOut(id); F.close(); }, 'primary', busy);
     // The sheet you're looking at, or the lot.
-    const throwing = () => F.throwButtons(id, this.state, this.pages[this.i]?.idx ?? 0, b);
+    const throwing = () => F.throwButtons(id, this.state, this.pages[this.i]?.idx ?? 0, b, this.stage);
+    const rename = () => b('Rename', async () => {
+      await app.renameDoc(id);
+      const t = id === app.doc.id ? app.doc.title : app.store.index.docs[id]?.title;
+      if (t && this.entry) { this.entry.title = t; this.titleEl.textContent = t; }
+    });
     if (this.place === 'desk') {
       if (d !== app.doc) out.push(takeOut('Put it in the machine'));
-      out.push(b('File it', () => F.put(id, 'cabinet')));
+      out.push(b('File it', () => F.put(id, 'cabinet'), '', 'Filing it'));
+      out.push(rename());
       out.push(...throwing());
     } else if (this.place === 'cabinet') {
       out.push(takeOut('Take it out'));
       out.push(b('Put it in a binder', () => F.binderDialog(d)));
+      out.push(rename());
       out.push(...throwing());
     } else if (this.place === 'tray') {
-      out.push(takeOut('Open the envelope'));
+      out.push(takeOut('Open the envelope', 'Opening it'));
+      out.push(rename());
       out.push(...throwing());
     } else if (this.binder) {
       out.push(takeOut('Take it out to type'));
       out.push(b('Bind it as a book', async () => { if (await F.bindDialog(d)) this.close(true); }));
+      out.push(rename());
       out.push(...throwing());
     } else if (this.book) {
-      out.push(b('Make a copy to type on', async () => { F.close(); await app.duplicateDoc(id); }, 'primary'));
-      out.push(b('Save as a booklet PDF', () => this.booklet()));
-      out.push(b('Throw it away', () => F.put(id, 'bin'), 'danger'));
+      out.push(b('Make a copy to type on', async () => { await app.duplicateDoc(id); F.close(); }, 'primary', 'Copying'));
+      out.push(b('Save as a booklet PDF', () => this.booklet(), '', 'Making the PDF'));
+      out.push(rename());
+      out.push(b('Throw it away', crumpling(this.stage, () => F.put(id, 'bin')), 'danger', 'Throwing it away'));
     } else if (this.sheetOnly != null) {
       out.push(b('Fish it out', async () => {
         const back = { desk: 'on the desk', cabinet: 'in its folder', shelf: 'in its binder', tray: 'in its envelope' };
@@ -536,9 +744,9 @@ class Reader {
         this.close(true);
         F.render();
         app.ui.toast(id === app.doc.id ? 'Fished out, crumpled. The iron on the tool rail flattens it.' : `Fished out and back ${back[place] || 'with the rest'}, crumpled`, { ms: 3600 });
-      }, 'primary'));
+      }, 'primary', 'Fishing it out'));
     } else {
-      out.push(b('Fish it out', async () => { F.close(); await A.fishOut(id); app.ui.toast('Fished out, crumpled. The iron on the tool rail flattens it.', { ms: 3600 }); }, 'primary'));
+      out.push(b('Fish it out', async () => { await A.fishOut(id); F.close(); app.ui.toast('Fished out, crumpled. The iron on the tool rail flattens it.', { ms: 3600 }); }, 'primary', 'Fishing it out'));
     }
     this.actionsEl.replaceChildren(...out);
   }

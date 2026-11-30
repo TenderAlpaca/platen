@@ -20,7 +20,8 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
   - a **speed gauge** that stands on the desk like a 1930s dial: the needle and the figures show your words a minute as you type, a red telltale keeps your best, and an odometer counts the words;
   - **typing assignments** on a copy holder beside the paper: letters to copy, rough drafts with pen corrections, and telegrams off the tape. The clock starts with your first key, and the work is marked the old contest way (ten words off for every error) and stamped with a grade.
 - **Things on the desk** (optional): the mug, pencil and pen can also sit beside the paper. A fresh ribbon gives you inky fingers.
-- **Your files** (the Files button, or Ctrl+O): the desk, a **filing cabinet** of folders with typed tabs, a **shelf** of binders and the books they become, a **letter tray** of sealed envelopes, and a **bin**. Anything can be read through without putting it in the machine.
+- **Your files** (the Files button, or Ctrl+O): the desk, a **filing cabinet** of folders with typed tabs, a **shelf** of binders and the books they become, a **letter tray** of sealed envelopes, and a **bin**, or **All** of them as one list, newest first. Anything can be read through without putting it in the machine.
+  - **Search** (Ctrl+F, or just start typing in your files) finds a word in any title or on any sheet, accents or not, and opens the reader on the sheet it's on. A sheet thrown in the bin can be found there until the bin is emptied.
   - The paper remembers what happens to it: sealing an envelope folds the letter in three, the bin crumples it, a binder punches it. Fish a sheet out of the bin and it comes back crumpled; the **iron** on the tool rail flattens it a little more with each pass, never all the way. Type struck across a crease breaks up.
   - A binder can come out for more typing and go back; **bound as a book** it gets a cloth cover, its pages turn, and it saves as a booklet PDF ready to fold.
   - Emptying the bin deletes for good, thrown-away sheets included: everything typed on them is wiped from their document's history.
@@ -49,7 +50,7 @@ npm run test:unit                    # just the model tests (plain Node, quick)
 npm run test:browser                 # just the browser tests
 ```
 
-The model tests (`tests/*.test.mjs`) check the event log, the reducer and the marking of typing assignments. The browser tests (`tests/browser/*.spec.js`) use Playwright to drive the real app: typing and reloading, the start card, the desk tools, the paper (folds, crumples, the iron, the punch), the bin, your files, the copy holder, typing class, replay, and a phone-sized screen (the keyboard, the keys above it, and the tools working above the finger). Any error thrown in the page fails a test. GitHub Actions runs both on every push and pull request.
+The model tests (`tests/*.test.mjs`) check the event log, the reducer and the marking of typing assignments. The browser tests (`tests/browser/*.spec.js`) use Playwright to drive the real app: typing and reloading, the start card, the desk tools, the paper (folds, crumples, the iron, the punch), the bin, your files and searching them, the copy holder, typing class, replay, and a phone-sized screen (the keyboard, the keys above it, and the tools working above the finger). Any error thrown in the page fails a test. GitHub Actions runs both on every push and pull request.
 
 ## Publishing on GitHub Pages
 

@@ -94,6 +94,7 @@ export class Input {
       app.shortcut(hit.row.id, hit.arg);
       return;
     }
+    if (app.files?.isOpen && !app.menu?.isOpen) { app.files.takeKey(e); return; }
     if (app.ui?.menuOpen) {
       if (!inUi || !/^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName) || target.type === 'range' || target.type === 'checkbox' || target.type === 'radio') {
         if ((k === 'm' || k === 'M') && !mod && !e.altKey) { e.preventDefault(); app.shortcut('mute'); }
