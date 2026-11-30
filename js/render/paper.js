@@ -4,6 +4,32 @@
 import { mulberry32 } from '../util.js';
 import { PAPERS } from '../profiles.js';
 
+/**
+ * A hole through the paper: cut out, so the desk shows through, with the sheet's own thickness —
+ * a sliver of shadow it casts down into the hole on the side away from the light, and the cut
+ * edge catching the light on the other.
+ */
+export function punchHole(ctx, x, y, r) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+  const sh = new Path2D();
+  sh.arc(x, y, r + 0.2, 0, Math.PI * 2);
+  sh.arc(x + r * 0.16, y + r * 0.22, r * 0.98, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.42)';
+  ctx.fill(sh, 'evenodd');
+  ctx.restore();
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 0.45;
+  ctx.beginPath(); ctx.arc(x, y, r - 0.15, -0.2, Math.PI * 0.75); ctx.stroke();
+  ctx.restore();
+}
+
 const GRAIN_PT = 96;     // grain pattern period in points
 const MOTTLE_PT = 211;   // a coprime period so repetition isn't visible
 const sourceCache = new Map();
@@ -194,10 +220,7 @@ export function paintPaper(ctx, pg, r, scale, type = pg.paper) {
     const hx = 34, hr = 8.5;
     for (const hy of ys) {
       if (hx + hr + 2 < x0 || hx - hr - 2 > x1 || hy + hr + 2 < y0 || hy - hr - 2 > y1) continue;
-      ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.beginPath(); ctx.arc(hx, hy, hr, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
+      punchHole(ctx, hx, hy, hr);
       // A faint pressed rim around each hole.
       ctx.strokeStyle = 'rgba(90,80,60,0.16)';
       ctx.lineWidth = 0.6;

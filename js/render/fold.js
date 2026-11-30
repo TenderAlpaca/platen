@@ -7,6 +7,7 @@
 
 import { mulberry32, makeCanvas, clamp } from '../util.js';
 import { PAPERS } from '../profiles.js';
+import { punchHole } from './paper.js';
 
 /** Each pass of the iron keeps this much of a crumple (or fold), down to the floor. */
 const IRON = { cm: [0.3, 0.25], cr: [0.5, 0.35] };
@@ -56,10 +57,7 @@ export function holeCircles(pg) {
 function cutHoles(ctx, pg, box, rim) {
   for (const h of holeCircles(pg)) {
     if (box && (h.x + h.r + 2 < box.x || h.x - h.r - 2 > box.x + box.w || h.y + h.r + 2 < box.y || h.y - h.r - 2 > box.y + box.h)) continue;
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2); ctx.fill();
-    ctx.restore();
+    punchHole(ctx, h.x, h.y, h.r);
     if (rim) {
       // The punch presses a faint rim and leaves a slightly ragged edge.
       ctx.save();
@@ -310,8 +308,9 @@ function drawCrumple(ctx, mk, pg, a) {
 
 /** Draw a paper mark (fold, crumple, iron, punch). */
 export function drawPaperMark(ctx, mk, pg) {
-  if (mk.k === 'cr') drawFold(ctx, mk, pg, residue(pg, mk));
-  else if (mk.k === 'cm') drawCrumple(ctx, mk, pg, residue(pg, mk));
+  // A crease or a crumple shades the paper, not the hole through it: the desk still shows there.
+  if (mk.k === 'cr') { drawFold(ctx, mk, pg, residue(pg, mk)); keepHolesClear(ctx, pg, mk, null); }
+  else if (mk.k === 'cm') { drawCrumple(ctx, mk, pg, residue(pg, mk)); keepHolesClear(ctx, pg, mk, null); }
   else if (mk.k === 'ph') cutHoles(ctx, pg, null, true);
   // 'ir' leaves nothing of its own: it weakens what came before it.
 }

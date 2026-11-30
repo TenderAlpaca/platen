@@ -35,3 +35,20 @@ test('the iron on the tool rail flattens a crumpled sheet and leaves a flat one 
   await expect.poll(() => js(page, () => window.__hints.join(' | '))).toContain('Nothing to iron out');
   expect(await paperMarks(page, 1)).toEqual([]);
 });
+
+test('the holes stay holes when the sheet is crumpled or folded afterwards', async ({ page }) => {
+  await open(page);
+  // Notebook paper comes punched; a punch on plain paper makes holes too.
+  const alpha = () => js(page, async () => {
+    const a = __platen, { PageSurface } = await import('/js/render/page.js');
+    const pg = a.state.pages[a.state.page], s = 2;
+    const c = await PageSurface.renderFull(a.ink, pg, s, {});
+    const ys = pg.w > 600 ? [pg.h / 2 - 306, pg.h / 2, pg.h / 2 + 306] : [pg.h / 2 - 113.4, pg.h / 2 + 113.4];
+    return ys.map((y) => c.getContext('2d').getImageData(Math.round(34 * s), Math.round(y * s), 1, 1).data[3]);
+  });
+  await js(page, () => { const a = __platen; a.append({ t: a.docT(), k: 'sheetNew', paper: 'notebook', size: 'A4' }); });
+  await js(page, () => { const a = __platen; a.append({ t: a.docT(), k: 'crumple', page: a.state.page, seed: 12345 }); a.append({ t: a.docT(), k: 'fold', page: a.state.page, n: 3, seed: 777 }); });
+  expect(await alpha()).toEqual([0, 0]);
+  await js(page, () => { const a = __platen; a.append({ t: a.docT(), k: 'sheetNew', paper: 'bond', size: 'A4' }); a.append({ t: a.docT(), k: 'punch', page: a.state.page }); a.append({ t: a.docT(), k: 'crumple', page: a.state.page, seed: 99 }); });
+  expect(await alpha()).toEqual([0, 0]);
+});
