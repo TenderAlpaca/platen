@@ -7,6 +7,7 @@ import { InkEngine } from './render/ink.js';
 import { PageSurface } from './render/page.js';
 import { Camera, ZOOM_MIN } from './render/camera.js';
 import { Hammer } from './render/hammer.js';
+import { MachineView } from './render/machine.js';
 import { paintDesk } from './render/desk.js';
 import { Lighting, DEFAULT_LIGHT } from './render/light.js';
 import { AudioEngine, DEFAULT_MIX } from './audio.js';
@@ -58,6 +59,7 @@ class App {
     this.store = new Store();
     this.camera = new Camera(this, $('#world'));
     this.hammer = new Hammer(this, $('#hammer'));
+    this.machineView = new MachineView(this, $('#machine'));
     this.surface = new PageSurface(this, $('#sheet'));
     this.machine = new Machine(this);
     this.stats = new Stats(this);
@@ -65,7 +67,7 @@ class App {
     this.hud = new Hud(this);
     this.dialogs = new Dialogs(this, $('#dialogs'));
     this.toasts = new Toasts($('#toasts'));
-    this.prefs = { autoWpm: 70, look: { desk: 'auto', light: { ...DEFAULT_LIGHT }, props: false }, looks: [], stamps: { ...DEFAULT_STAMP_PREFS, custom: [] } };
+    this.prefs = { autoWpm: 70, look: { desk: 'auto', light: { ...DEFAULT_LIGHT }, props: false, machine: true }, looks: [], stamps: { ...DEFAULT_STAMP_PREFS, custom: [] } };
     this.lighting = new Lighting(this);
     this.props = new Props(this);
     this.zoombar = new ZoomBar(this);
@@ -251,7 +253,7 @@ class App {
 
   watchDpr() {
     const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-    const on = () => { mq.removeEventListener('change', on); this.onZoom(this.camera.k); this.hammer.resize(); this.watchDpr(); };
+    const on = () => { mq.removeEventListener('change', on); this.onZoom(this.camera.k); this.hammer.resize(); this.machineView.resize(); this.watchDpr(); };
     try { mq.addEventListener('change', on); } catch { /* */ }
   }
 
@@ -272,6 +274,7 @@ class App {
     if (this.camera.zoom > this.camera.maxZoom) this.camera.setZoom(this.camera.maxZoom);
     this.zoombar?.refresh();
     this.hammer.resize();
+    this.machineView.resize();
     this.applyTheme();
     this.moveCamera({ instant: true });
     this.camera.apply();
@@ -283,14 +286,26 @@ class App {
     return d && d !== 'auto' && DESKS[d] ? d : machineById(this.state.m).theme.desk;
   }
 
+  /** Paint the desk, its varnish lit from where the light is now. */
+  paintDeskNow(dark = isDarkTheme()) {
+    const L = this.lighting.direction();
+    const key = `${this.deskId()}|${dark}|${L.x.toFixed(2)}|${L.y.toFixed(2)}|${window.devicePixelRatio}`;
+    const P = this.deskPainted, w = innerWidth, h = innerHeight;
+    // A phone keyboard coming up only makes the window shorter: the desk already painted still fits.
+    if (P && P.key === key && P.w === w && h <= P.h) return;
+    paintDesk($('#desk'), this.deskId(), dark, null, L);
+    this.deskPainted = { key, w, h };
+    this.deskGen = (this.deskGen || 0) + 1;
+  }
+
   /** A fresh ribbon: if the desk things are out, your fingers get inky. */
   onRibbonFitted() { this.props.ribbonFitted(); }
 
   applyTheme() {
     const dark = isDarkTheme();
     const prof = machineById(this.state.m);
-    paintDesk($('#desk'), this.deskId(), dark);
     this.lighting.set(this.prefs.look.light, prof.theme.lampWarmth, dark);
+    this.paintDeskNow(dark);
     document.body.classList.toggle('dark', dark);
     this.props?.layout();
   }
@@ -1065,6 +1080,7 @@ class App {
           this.surface.setVisible(r);
         }
       }
+      this.machineView.frame(now);
       this.hammer.frame(now);
       this.hud.frame();
       this.debug.frame(now, performance.now() - t0);

@@ -4,6 +4,12 @@
 // picks one of those from your local time of day.
 
 import { clamp } from '../util.js';
+import { setPaperLight } from './paper.js';
+
+/** Which way shadows fall (unit vector, screen axes): away from the light. Set by the lighting. */
+let SHADOW = { x: 0.45, y: 0.89 };
+/** A shadow's offset for something `dist` above the desk (same units back). */
+export function shadowOffset(dist) { return { x: SHADOW.x * dist, y: SHADOW.y * dist }; }
 
 export const LIGHT_MODES = [['lamp', 'Desk lamp'], ['window', 'Window'], ['candle', 'Candle'], ['clock', 'Follow the clock']];
 export const DEFAULT_LIGHT = { mode: 'lamp', bright: 1, warm: null, side: 'center' };
@@ -39,7 +45,9 @@ export class Lighting {
     if (dark != null) this.dark = dark;
     clearInterval(this.clockTimer);
     if (this.settings.mode === 'clock') this.clockTimer = setInterval(() => this.draw(), 5 * 60 * 1000);
+    this.setting = true;
     this.draw();
+    this.setting = false;
   }
 
   /** The light actually in use right now. */
@@ -78,7 +86,42 @@ export class Lighting {
     const L = this.resolve();
     if (L.kind === 'window') this.drawWindow(ctx, W, H, L);
     else this.drawLamp(ctx, W, H, L);
+    this.aim(L);
     this.setFlicker(L.kind === 'candle' && !this.app.reducedMotion);
+  }
+
+  /**
+   * Which way the light comes from, for everything that has relief or casts a shadow: struck letters
+   * pressed into the paper, and the sheet's shadow on the desk (always away from the light).
+   */
+  direction(L = this.resolve()) {
+    // z: how high the light stands above the paper (sine of its elevation). Lower lights rake.
+    let x, y, relief, z;
+    if (L.kind === 'window') { x = L.from === 'right' ? 0.94 : -0.94; y = -0.34; relief = 1.1; z = 0.55; }
+    else if (L.kind === 'candle') { x = 0.18; y = 0.98; relief = 1.15; z = 0.42; } // low, from in front
+    else { const side = L.side || 'center'; x = side === 'left' ? -0.75 : side === 'right' ? 0.75 : -0.2; y = side === 'center' ? -0.98 : -0.66; relief = 1; z = side === 'center' ? 0.8 : 0.7; }
+    const n = Math.hypot(x, y);
+    return { x: x / n, y: y / n, relief, z };
+  }
+
+  aim(L) {
+    const d = this.direction(L);
+    const root = document.documentElement.style;
+    root.setProperty('--shx', `${(-d.x * 14).toFixed(1)}px`);
+    root.setProperty('--shy', `${(-d.y * 14).toFixed(1)}px`);
+    const ink = this.app.ink;
+    if (!ink) return;
+    const changed = !ink.lightDir || Math.abs(ink.lightDir.x - d.x) > 0.01 || Math.abs(ink.lightDir.y - d.y) > 0.01 || ink.relief !== d.relief || ink.lightZ !== d.z;
+    ink.lightDir = { x: d.x, y: d.y };
+    ink.lightZ = d.z;
+    SHADOW = { x: -d.x, y: -d.y };
+    // The clock moved the light on its own: the desk's varnish catches it somewhere else now.
+    if (changed && !this.setting && !this.app.loading) this.app.paintDeskNow?.();
+    if (changed) this.app.props?.draw?.();
+    setPaperLight(d);
+    ink.relief = d.relief;
+    // The letters already on the sheet are lit from the new side: draw it again.
+    if (changed && this.app.surface?.pg && !this.app.loading) this.app.surface.refresh();
   }
 
   /** A pool of lamplight; edges fall into shadow. Multiply colours: white = untouched. */

@@ -9,6 +9,7 @@
 // goes into the document like a keystroke, so it replays, exports and undoes.
 
 import { clamp } from '../util.js';
+import { shadowOffset } from '../render/light.js';
 import { TAU, HOT_MS, HELD_ANGLE, HAS_KEYBOARD, r1, isDesk, isCellTool, LOUPE_MAGS, seed } from './desk/shared.js';
 import { IronTool } from './desk/iron.js';
 import { RedactionTools } from './desk/redaction.js';
@@ -574,7 +575,8 @@ export class Props {
   toolShadow(c, x, y, a, len, w, ox, oy, blur) {
     const s = this.s;
     c.save();
-    c.translate(x + ox * s, y + oy * s);
+    const d = shadowOffset(Math.hypot(ox, oy));
+    c.translate(x + d.x * s, y + d.y * s);
     c.rotate(a);
     c.shadowColor = 'rgba(18,10,4,0.5)';
     c.shadowBlur = blur * s;

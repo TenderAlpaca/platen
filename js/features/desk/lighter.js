@@ -2,6 +2,7 @@
 // Mixed into Props (js/features/props.js): `this` is the Props instance.
 
 import { TAU } from './shared.js';
+import { shadowOffset } from '../../render/light.js';
 
 /** How long the flame has to be held to the paper before it catches (ms). */
 export const CATCH_MS = 900;
@@ -54,7 +55,7 @@ export const LighterTool = {
     const fh = (24 + (L ? 8 : 0) + flick * 2) * s, fw = (9 + (L ? 3 : 0)) * s;
     const W = 22 * s, H = 34 * s, fx = x, fy = y, cx = fx + 4 * s, top = fy + fh + 10 * s;
     c.save();
-    c.shadowColor = 'rgba(10,6,2,0.45)'; c.shadowBlur = 10 * s; c.shadowOffsetX = 5 * s; c.shadowOffsetY = 8 * s;
+    c.shadowColor = 'rgba(10,6,2,0.45)'; c.shadowBlur = 10 * s; const sd = shadowOffset(9.4 * s); c.shadowOffsetX = sd.x; c.shadowOffsetY = sd.y;
     const steel = c.createLinearGradient(cx - W / 2, 0, cx + W / 2, 0);
     steel.addColorStop(0, '#8d9096'); steel.addColorStop(0.35, '#e8eaee'); steel.addColorStop(0.55, '#b9bcc2'); steel.addColorStop(1, '#6d7076');
     c.fillStyle = steel;

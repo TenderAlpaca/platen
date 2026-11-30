@@ -32,7 +32,52 @@ export function punchHole(ctx, x, y, r) {
 
 const GRAIN_PT = 96;     // grain pattern period in points
 const MOTTLE_PT = 211;   // a coprime period so repetition isn't visible
+const COCKLE_PT = 761;   // the sheet's gentle waviness: long, low swells, another coprime period
 const sourceCache = new Map();
+
+/** Which way the light comes from (unit vector, screen axes): set by the lighting. */
+let LIGHT = { x: -0.2, y: -0.98 };
+export function setPaperLight(L) { LIGHT = { x: L.x, y: L.y }; }
+
+/**
+ * Paper is never quite flat: a gentle cockle, lit from the light's side — slopes facing it a touch
+ * brighter, slopes turned away a touch darker.
+ */
+function cockleSource(type, variant) {
+  const lx = Math.round(LIGHT.x * 8) / 8, ly = Math.round(LIGHT.y * 8) / 8;
+  const key = `c|${type}|${variant}|${lx}|${ly}`;
+  let c = sourceCache.get(key);
+  if (c) return c;
+  const N = 64, G = 3;
+  c = document.createElement('canvas');
+  c.width = c.height = N;
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(N, N);
+  const rng = mulberry32(0x0c0c1e ^ (variant * 7919) ^ type.length * 31);
+  const base = new Float32Array(G * G);
+  for (let i = 0; i < base.length; i++) base[i] = rng();
+  const h = (x, y) => {
+    const gx = (x / N) * G, gy = (y / N) * G;
+    const x0 = Math.floor(gx), y0 = Math.floor(gy);
+    const fx = gx - x0, fy = gy - y0;
+    const at = (a, b) => base[(((b % G) + G) % G) * G + (((a % G) + G) % G)];
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    return (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy;
+  };
+  const stiff = PAPERS[type]?.onion ? 1.5 : 1; // thin paper cockles more
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    // Slope towards the light: positive faces it.
+    const dx = h(x + 1, y) - h(x - 1, y), dy = h(x, y + 1) - h(x, y - 1);
+    const v = -(dx * lx + dy * ly) * 5 * stiff;
+    const i = (y * N + x) * 4;
+    if (v > 0) { img.data[i] = 255; img.data[i + 1] = 252; img.data[i + 2] = 240; }
+    else { img.data[i] = 90; img.data[i + 1] = 74; img.data[i + 2] = 52; }
+    img.data[i + 3] = Math.round(Math.min(1, Math.abs(v)) * (v > 0 ? 0.022 : 0.018) * 255);
+  }
+  ctx.putImageData(img, 0, 0);
+  sourceCache.set(key, c);
+  return c;
+}
 
 function grainSource(type, variant, scale) {
   const key = `g|${type}|${variant}|${scale.toFixed(3)}`;
@@ -128,7 +173,7 @@ function mottleSource(type, variant) {
 function trimCache() {
   if (sourceCache.size <= 40) return;
   for (const k of sourceCache.keys()) {
-    if (k.startsWith('g|')) { sourceCache.delete(k); if (sourceCache.size <= 32) break; }
+    if (k.startsWith('g|') || k.startsWith('c|')) { sourceCache.delete(k); if (sourceCache.size <= 32) break; }
   }
 }
 
@@ -169,6 +214,13 @@ export function paintPaper(ctx, pg, r, scale, type = pg.paper) {
   mp.setTransform(new DOMMatrix([MOTTLE_PT / ms.width, 0, 0, MOTTLE_PT / ms.height, -offY, -offX]));
   ctx.fillStyle = mp;
   ctx.imageSmoothingEnabled = true;
+  ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+
+  // Cockle, lit from the light.
+  const cs = cockleSource(type, variant);
+  const cp = ctx.createPattern(cs, 'repeat');
+  cp.setTransform(new DOMMatrix([COCKLE_PT / cs.width, 0, 0, COCKLE_PT / cs.height, -offX * 2.3, -offY * 1.7]));
+  ctx.fillStyle = cp;
   ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
 
   // Fine grain and fibres.

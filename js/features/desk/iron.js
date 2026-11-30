@@ -4,6 +4,7 @@
 import { clamp } from '../../util.js';
 import { canIron } from '../../render/fold.js';
 import { TAU } from './shared.js';
+import { shadowOffset } from '../../render/light.js';
 
 export const IronTool = {
   // ── the iron ────────────────────────────────────────────────────────
@@ -107,7 +108,8 @@ export const IronTool = {
       c.closePath();
     };
     c.save();
-    c.translate(lift * 0.7 * s, lift * s);
+    const sd = shadowOffset(lift * 1.22);
+    c.translate(sd.x * s, sd.y * s);
     c.shadowColor = 'rgba(18,10,4,0.45)'; c.shadowBlur = (pressing ? 6 : 14) * s;
     c.fillStyle = 'rgba(18,10,4,0.3)';
     sole(); c.fill();

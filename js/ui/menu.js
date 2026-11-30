@@ -451,6 +451,8 @@ export class Menu {
       warmWrap.hidden = light().warm == null;
     });
 
+    const machine = this.switchCtl('The typewriter around the paper', () => look().machine !== false, (v) => app.setLook({ machine: v }),
+      'Roller, keys and all, in the machine’s own colours. Click a key to type it. It steps aside while you look around the page or hold a tool.');
     const props = this.switchCtl('A mug and pens on the desk', () => look().props, (v) => app.setLook({ props: v }),
       'Pick them up and they leave their mark: coffee rings, pencil and ink. Fitting a new ribbon gives you inky fingers.');
 
@@ -489,6 +491,7 @@ export class Menu {
       desks, mode, lampWrap, winWrap, bright,
       this.more('Colour of the light', matchWarm, warmWrap),
       el('h3', { class: 'sub', text: 'On the desk' }),
+      machine,
       props,
       el('h3', { class: 'sub', text: 'Saved looks' }),
       list,

@@ -221,6 +221,8 @@ export class Input {
       return;
     }
     if (e.button === 0 && !e.altKey && this.pointers.size === 0 && app.props.down(e)) return;
+    // A key of the typewriter drawn below the paper: it types.
+    if (e.button === 0 && !e.altKey && this.pointers.size === 0 && app.machineView?.down(e)) return;
     if (e.altKey && e.button === 0) {
       e.preventDefault();
       app.onAltClick(e.clientX, e.clientY);

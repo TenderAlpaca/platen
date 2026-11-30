@@ -168,6 +168,10 @@ export class Hammer {
     else if (this.kind === 'daisy') this.drawDaisy(ctx, now, S, z);
     else if (this.kind === 'shuttle') this.drawShuttle(ctx, now, S, z);
 
+    // With the typewriter drawn, typebars show only in the opening above its cover.
+    const clipY = this.app.machineView?.clipY;
+    if (clipY != null) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, innerWidth, clipY); ctx.clip(); }
+
     // Typebars in flight.
     const live = [];
     for (const b of this.bars) {
@@ -200,6 +204,8 @@ export class Hammer {
         });
       }
     }
+
+    if (clipY != null) ctx.restore();
 
     // Reduced-motion: the slug fades in place.
     const fades = [];

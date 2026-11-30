@@ -3,6 +3,7 @@
 
 import { clamp } from '../../util.js';
 import { TAU, r1, seed } from './shared.js';
+import { shadowOffset } from '../../render/light.js';
 
 export const MugTool = {
   /** The mug moves to (mx, my), following the pointer at (x, y). Carried too fast over the paper, it spills. */
@@ -80,8 +81,9 @@ export const MugTool = {
     c.save();
     c.shadowColor = 'rgba(18,10,4,0.5)';
     c.shadowBlur = (lifted ? 26 : 10) * s;
-    c.shadowOffsetX = (lifted ? 14 : 3) * s;
-    c.shadowOffsetY = (lifted ? 22 : 6) * s;
+    const sd = shadowOffset(lifted ? 26 : 6.7);
+    c.shadowOffsetX = sd.x * s;
+    c.shadowOffsetY = sd.y * s;
     c.fillStyle = '#d8d0c2';
     c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
     c.rotate(m.hand);

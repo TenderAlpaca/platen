@@ -5,6 +5,7 @@ import { clamp } from '../../util.js';
 import { fontSizeFor } from '../../profiles.js';
 import { stampPreview } from '../../render/marks.js';
 import { r1, resolveLines, seed } from './shared.js';
+import { shadowOffset } from '../../render/light.js';
 
 export const RedactionTools = {
   // ── stamps ──────────────────────────────────────────────────────────
@@ -149,7 +150,8 @@ export const RedactionTools = {
     c.rotate(this.nextStamp.a);
     c.shadowColor = 'rgba(20,12,6,0.35)';
     c.shadowBlur = 10 * (this.s || 1);
-    c.shadowOffsetX = 6 * (this.s || 1); c.shadowOffsetY = 9 * (this.s || 1);
+    const sd = shadowOffset(10.8 * (this.s || 1));
+    c.shadowOffsetX = sd.x; c.shadowOffsetY = sd.y;
     c.globalAlpha = 0.5 * fade;
     c.drawImage(pv.canvas, -w / 2, -h / 2, w, h);
     c.restore();

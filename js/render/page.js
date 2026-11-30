@@ -283,7 +283,8 @@ export class PageSurface {
     for (let i = 0; i < n; i++) {
       const mk = pg.marks[i];
       if ((opts.inkOnly || opts.transparent) && mk.k !== 's') continue;
-      ink.drawMark(ctx, mk, pg, scale, opts);
+      // Ink only (for a transparent export): no relief, which would draw on nothing.
+      ink.drawMark(ctx, mk, pg, scale, opts.inkOnly || opts.transparent ? { ...opts, flat: true } : opts);
       if (!opts.sync && performance.now() - t0 > SLICE_MS) { await nextSlice(); t0 = performance.now(); }
     }
     return c;

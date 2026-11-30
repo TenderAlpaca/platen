@@ -126,6 +126,9 @@ export class InkEngine {
     this.spriteBudget = 9e6;
     this.coverage = new Map();
     this.textures = new Map();
+    // Where the light comes from (unit vector, screen axes) and how strongly it rakes: for the relief of struck letters.
+    this.lightDir = { x: -0.45, y: -0.89 };
+    this.relief = 1;
     this.fontsLoaded = new Set();
     this.generation = 0;
   }
@@ -256,7 +259,7 @@ export class InkEngine {
     while (this.glyphPx > 16e6 && this.glyphs.size > 1) {
       const [k0, v0] = this.glyphs.entries().next().value;
       this.glyphs.delete(k0);
-      this.glyphPx -= v0.canvas.width * v0.canvas.height;
+      this.glyphPx -= v0.canvas.width * v0.canvas.height + (v0._relief ? v0._relief.width * v0._relief.height : 0);
     }
     return g;
   }
@@ -385,6 +388,18 @@ export class InkEngine {
     x1.fillStyle = INK_COLORS[o.color] || INK_COLORS.black;
     x1.fillRect(0, 0, W, H);
     x1.globalCompositeOperation = 'source-over';
+    if (!o.carbon && !prof.ink.film && R >= 6) {
+      // The type face squeezes ink to its edges: a cloth ribbon prints the rims of a stroke darker
+      // than its middle.
+      const e = makeCanvas(W, H), xe = e.getContext('2d');
+      xe.drawImage(c1, 0, 0);
+      xe.globalCompositeOperation = 'destination-out';
+      xe.globalAlpha = 0.9;
+      blurInto(xe, c1, 0.3 * R);
+      x1.globalAlpha = 0.6 * (0.6 + 0.4 * imp);
+      x1.drawImage(e, 0, 0);
+      x1.globalAlpha = 1;
+    }
     // Bleed: a soft halo plus a sharper core.
     const c2 = makeCanvas(W, H);
     const x2 = c2.getContext('2d');
@@ -561,6 +576,87 @@ export class InkEngine {
     ctx.drawImage(c, bb.x, bb.y, W / k, H / k);
   }
 
+  /**
+   * A struck letter's relief: the type pressed it into the paper, so the rim towards the light is in
+   * shade and the far rim catches the light. Drawn under the ink, in the strike's own frame.
+   */
+  /**
+   * A struck letter is a shallow dent in the paper. Its shape, blurred, is the height of the paper
+   * there (the type pushes it down, the edges slope); the slope gives each point a surface normal,
+   * lit by the light. The wall facing the light darkens, the one turned to it brightens, all in one
+   * smooth relief: no offset copies of the letter. (The same as an SVG feDiffuseLighting emboss.)
+   * Drawn over the ink, since the light falls on the inked floor of the dent too.
+   */
+  drawRelief(ctx, mk, R, A) {
+    const g = this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0);
+    const depth = Math.round(0.3 * (0.6 + 0.4 * clamp(mk.p ?? 1, 0, 1)) * this.relief * 20) / 20;
+    const c = this.reliefMap(g, depth);
+    if (!c) return;
+    ctx.globalCompositeOperation = 'source-over';
+    // Small on screen, a dent this shallow can't be seen; shading it there only blurs the type.
+    ctx.globalAlpha = A * clamp((R - 4) / 6, 0, 1);
+    ctx.drawImage(c, -g.ox / R, -g.oy / R, g.canvas.width / R, g.canvas.height / R);
+  }
+
+  /** The lighting of one glyph's dent (light and shade as alpha), cached with the glyph. */
+  reliefMap(g, depth) {
+    const L = this.lightDir || { x: -0.2, y: -0.98 }, z = this.lightZ ?? 0.8;
+    const qx = Math.round(L.x * 8) / 8, qy = Math.round(L.y * 8) / 8, qz = Math.round(z * 10) / 10;
+    const key = `${qx},${qy},${qz},${depth}`;
+    if (g._relief && g._reliefKey === key) return g._relief;
+    // Worked out at no more than 10 px a point: the relief is smooth, and drawn scaled up.
+    const f = Math.min(1, 10 / g.R), Rw = g.R * f;
+    const W = Math.max(2, Math.ceil(g.canvas.width * f)), H = Math.max(2, Math.ceil(g.canvas.height * f));
+    const c = makeCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(g.canvas, 0, 0, W, H);
+    const src = x.getImageData(0, 0, W, H).data;
+    let h = new Float32Array(W * H);
+    for (let i = 0; i < h.length; i++) h[i] = src[i * 4 + 3] / 255;
+    // Soften the edge into a slope about a third of a point wide (three box passes ≈ a Gaussian).
+    const r = Math.max(1, Math.round(0.17 * Rw));
+    const tmp = new Float32Array(W * H);
+    for (let pass = 0; pass < 3; pass++) {
+      for (let j = 0; j < H; j++) {
+        let acc = 0; const row = j * W;
+        for (let i = -r; i <= r; i++) acc += h[row + clamp(i, 0, W - 1)];
+        for (let i = 0; i < W; i++) {
+          tmp[row + i] = acc / (2 * r + 1);
+          acc += h[row + Math.min(W - 1, i + r + 1)] - h[row + Math.max(0, i - r)];
+        }
+      }
+      for (let i = 0; i < W; i++) {
+        let acc = 0;
+        for (let j = -r; j <= r; j++) acc += tmp[clamp(j, 0, H - 1) * W + i];
+        for (let j = 0; j < H; j++) {
+          h[j * W + i] = acc / (2 * r + 1);
+          acc += tmp[Math.min(H - 1, j + r + 1) * W + i] - tmp[Math.max(0, j - r) * W + i];
+        }
+      }
+    }
+    // Light: across the page from where it is, up from the paper at its height.
+    const cz = Math.sqrt(Math.max(0, 1 - z * z));
+    const lx = qx * cz, ly = qy * cz, lz = z;
+    const out = x.createImageData(W, H), o = out.data;
+    const k = depth * Rw / 2; // height (pt) per unit of blurred coverage, per pixel step → slope per pt
+    for (let j = 1; j < H - 1; j++) {
+      for (let i = 1; i < W - 1; i++) {
+        const p = j * W + i;
+        // Pushed in: the height is minus the coverage.
+        const gx = -(h[p + 1] - h[p - 1]) * k, gy = -(h[p + W] - h[p - W]) * k;
+        const nx = -gx, ny = -gy, inv = 1 / Math.sqrt(nx * nx + ny * ny + 1);
+        const d = (nx * lx + ny * ly + lz) * inv - lz;
+        if (Math.abs(d) < 0.004) continue;
+        const q = p * 4;
+        if (d > 0) { o[q] = 255; o[q + 1] = 252; o[q + 2] = 242; o[q + 3] = Math.min(120, d * 460); }
+        else { o[q] = 40; o[q + 1] = 32; o[q + 2] = 24; o[q + 3] = Math.min(100, -d * 380); }
+      }
+    }
+    x.putImageData(out, 0, 0);
+    if (!g._relief) this.glyphPx = (this.glyphPx || 0) + W * H;
+    g._relief = c; g._reliefKey = key;
+    return c;
+  }
+
   /** The letter's counters filled to `level` (0..1), in the sprite's ink. Cached per sprite and level step. */
   clogSprite(sp, g, level, color) {
     const field = counterField(g);
@@ -664,6 +760,8 @@ export class InkEngine {
     ctx.globalCompositeOperation = 'multiply';
     ctx.globalAlpha = A * (P.density * (opts.carbon ? 0.82 : 1));
     ctx.drawImage(sp.canvas, -sp.ox / R, -sp.oy / R, w, h);
+    // The letter is pressed into the paper, lit from wherever the light is.
+    if (!opts.carbon && !opts.flat && this.relief > 0 && R > 4) this.drawRelief(ctx, mk, R, A);
     if (mk.cl > 0) {
       // Clogged type: the counters print as ink.
       const g = this.glyph(mk.m, mk.cpi, mk.ch, R, mk.f || 0, mk.w || 0);

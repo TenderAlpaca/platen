@@ -163,6 +163,7 @@ export class Machine {
         const f = { ch: it.ch, m, cpi, seed, p: it.p ?? 1, start: now, impactAt: now + rise, noAdvance: !!it.noAdvance, ribbon: S.ribbon, it };
         if (!it.silent) {
           app.audio.thock(m, seed, cap && prof.kind === 'typebar');
+          app.machineView?.press(it.ch);
           const slotNorm = (fanSlot(it.ch) / (FAN_SIZE - 1)) * 2 - 1;
           f.cancelSound = app.audio.strike(m, seed, rise, slotNorm);
           f.h = app.hammer.strike({ ch: it.ch, m, cpi, start: now, rise: Math.max(rise, 0), ret: prof.mechanics.hammerReturnMs,
@@ -182,7 +183,7 @@ export class Machine {
         if (!S.mr && col >= rightCol(S) && T.marginLock !== 'soft') { this.nope(); app.ui.flashMargin(); return; }
         const fx = app.append({ t: app.docT(), k: 'space' });
         if (it.burst) this.lastStart = now;
-        if (!it.silent) app.audio.space(m, randomSeed());
+        if (!it.silent) { app.audio.space(m, randomSeed()); app.machineView?.press(' '); }
         if (fx.bell && !it.silent) this.bell();
         return;
       }
@@ -191,7 +192,7 @@ export class Machine {
         if (!S.mr && S.x <= lx + 0.01) { if (!it.silent) this.nope(); return; }
         if (S.x <= 0.01) { if (!it.silent) this.nope(); return; }
         app.append({ t: app.docT(), k: 'back' });
-        if (!it.silent) app.audio.back(m, randomSeed());
+        if (!it.silent) { app.audio.back(m, randomSeed()); app.machineView?.press('\b'); }
         return;
       }
       case 'enter': {
@@ -201,7 +202,7 @@ export class Machine {
         const frac = clamp((S.x - lx) / Math.max(1, rx - lx), 0, 1);
         const dur = it.silent || app.reducedMotion ? 0 : Math.max(140, prof.mechanics.returnMs * (0.45 + 0.55 * frac));
         const fx = app.append({ t: app.docT(), k: 'return' }, { returnMs: dur });
-        if (!it.silent) app.audio.carriageReturn(m, dur || 120, frac);
+        if (!it.silent) { app.audio.carriageReturn(m, dur || 120, frac); app.machineView?.press('\n'); }
         if (fx.slip && !it.silent) {
           app.audio.slip(dur);
           if (!this.hinted.has('slip')) { this.hinted.add('slip'); app.ui.hint('The line spacing slipped — the Royal Classic does that', 'slip', 3000); }
@@ -214,7 +215,7 @@ export class Machine {
         const c0 = colOf(S);
         const fx = app.append({ t: app.docT(), k: 'tab' }, { moveMs: it.silent ? 0 : 130 });
         if (colOf(S) === c0) { if (!it.silent) app.audio.blocked(); return; }
-        if (!it.silent) { app.audio.glide(m, 130); this.busyFor(130); }
+        if (!it.silent) { app.audio.glide(m, 130); this.busyFor(130); app.machineView?.press('\t'); }
         if (fx.bell && !it.silent) this.bell();
         return;
       }

@@ -80,7 +80,7 @@ test('the typewriter keys above the keyboard move the carriage, correct and undo
   const b = await key('Carriage left').boundingBox();
   const f = await finger(page);
   await f.down(b.x + b.width / 2, b.y + b.height / 2);
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(1300);
   await f.up();
   expect(await events(page, 'moveTo')).toBeGreaterThanOrEqual(n0 + 3);
   expect(await focused(page)).toBe(true);

@@ -4,6 +4,7 @@
 import { clamp } from '../../util.js';
 import { pitchOf, HALF_PT } from '../../model.js';
 import { TAU, r1, seed } from './shared.js';
+import { shadowOffset } from '../../render/light.js';
 
 export const CorrectionTools = {
   // ── correction fluid and the eraser ───────────────────────────────
@@ -123,7 +124,7 @@ export const CorrectionTools = {
     c.translate(x, y);
     c.rotate(-0.04);
     // Shadow, then the steel.
-    c.shadowColor = 'rgba(14,8,2,0.45)'; c.shadowBlur = 8 * s; c.shadowOffsetX = 3 * s; c.shadowOffsetY = 5 * s;
+    c.shadowColor = 'rgba(14,8,2,0.45)'; c.shadowBlur = 8 * s; { const sd = shadowOffset(5.8 * s); c.shadowOffsetX = sd.x; c.shadowOffsetY = sd.y; }
     const card = new Path2D();
     card.roundRect(-sw * 0.5, -sh * 0.55, sw, sh, 6 * s);
     // The slot sits right under the pointer: one letter wide, one line tall.
@@ -145,7 +146,7 @@ export const CorrectionTools = {
     c.save();
     c.translate(ex, ey);
     c.rotate(-0.7);
-    c.shadowColor = 'rgba(14,8,2,0.4)'; c.shadowBlur = 6 * s; c.shadowOffsetX = 3 * s; c.shadowOffsetY = 4 * s;
+    c.shadowColor = 'rgba(14,8,2,0.4)'; c.shadowBlur = 6 * s; { const sd = shadowOffset(5 * s); c.shadowOffsetX = sd.x; c.shadowOffsetY = sd.y; }
     c.fillStyle = '#2a2a2e';
     c.fillRect(er * 0.5, -er * 0.16, er * 3.4, er * 0.32);
     c.shadowColor = 'transparent';

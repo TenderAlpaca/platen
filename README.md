@@ -5,10 +5,12 @@ A typewriter in the browser. You see the sheet from above, lit at the typing lin
 ## What's in it
 
 - **17 machines**, from the Sholes & Glidden and the Hammond Multiplex to the IBM Selectric, the Olivetti Valentine, the Adler Standard and modern electronics with a line-memory display. Each one has its own typeface, pitch, quirks and sound.
+- **The machine itself** around the paper, in each model's own colours: the platen and its knobs, the paper bail and the return lever travel with the carriage, the ribbon lifts as the typebars come up through the opening, and the keys go down as you type. Click (or tap) a key to type it. It steps aside when you look around the page or pick up a tool, and can be switched off under Desk and light.
+- **Type pressed into the paper,** lit from wherever the light is: the lamp, the window or the candle. Ink sits heavier at the edges of each letter, the sheet's shadow falls away from the light, and the paper has a faint cockle.
 - **Real typewriter behaviour:** a margin bell, carriage return, half-line platen moves, backspace-and-overstrike, correction fluid and lift-off tape, jams if you type too fast, a ribbon that fades, a red half on two-colour ribbons, carbon copies, and dead keys for accents.
 - **Three realism presets:** Authentic, Comfortable and Modern, each of which can be fine-tuned.
 - **Paper:** bond, cream, aged, onionskin, legal pad or notebook, in A4 or US Letter.
-- **The desk:** 10 desk surfaces, a desk lamp, window daylight, candlelight, or light that follows the clock, and background rain, café, fireplace or clock sounds.
+- **The desk:** 10 desk surfaces (wood in planks with real grain, pebbled leather, linen, steel…), a desk lamp, window daylight, candlelight, or light that follows the clock, and background rain, café, fireplace or clock sounds. Varnish catches the light where it falls, everything on the desk casts its shadow away from the light, and the far and near edges of the desk are a little out of focus.
 - **Zoom** from the whole page down to a single letter filling the screen: the slider in the bottom-right corner, Ctrl+scroll, Ctrl + plus/minus, or a pinch. Drag with the right mouse button (or scroll) to move around the page.
 - **Keyboard shortcuts for everything**, on one rule: plain keys type, Ctrl (⌘ on a Mac) does what it does in any app, and Alt (⌥) works the machine and the desk, mostly by first letter (Alt+P pencil, Alt+S stamps, Alt+R red ribbon…). Ctrl+/ shows them all on a card; every button's tooltip shows its keys too.
 - **The tool rail** on the right edge holds what a typist keeps within reach (on a phone it folds into one handle):
@@ -73,7 +75,7 @@ Documents and settings are saved in the browser's IndexedDB, on that device and 
 
 - **The document is a list of events** (strikes, returns, corrections, sheet changes and so on), stored as compact tuples. Everything on the page is derived from that list by a pure reducer in `js/model.js`, so undo, replay and exports all come from the same data. Checkpoints keep long documents fast.
 - **Every random-looking detail is seeded.** Ink density, jitter, wear, coffee rings and thumbprints all come from a seed stored with the event, so a document renders identically every time it's opened.
-- **Rendering** is canvas-based. Glyph sprites are cached per machine, pitch and variant; the page is drawn in tiles; the desk, lighting and hammer are separate layers.
+- **Rendering** is canvas-based. Glyph sprites are cached per machine, pitch and variant; the page is drawn in tiles; the desk, the machine, lighting and hammer are separate layers. The machine's body is cached per model and zoom; the carriage and keys are drawn live.
 - **Sound** is synthesized with the Web Audio API: there are no audio files.
 
 ```
@@ -84,7 +86,7 @@ js/profiles.js         machines, papers, desks, ribbons
 js/machine.js          turns key presses into events, with timing and jams
 js/input.js            keyboard, touch and pointer handling
 js/audio.js            sound synthesis
-js/render/             page, ink, paper, desk, lighting, camera, hammer, desk marks
+js/render/             page, ink, paper, desk, lighting, camera, hammer, the machine, desk marks
 js/features/           replay, export, import, paste-to-type, desk tools, ditto copies and envelopes
 js/ui/                 menu, top bar, tool rail, line gauge, zoom bar, stamp tray, dialogs, hints, shortcuts card
 js/vendor/             jsPDF 2.5.1 (MIT licence) for PDF export

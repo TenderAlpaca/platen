@@ -47,7 +47,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 #stage{position:fixed;inset:0;z-index:1;overflow:hidden;cursor:default;touch-action:none}
 #world{position:absolute;left:0;top:0;will-change:transform;transform-origin:0 0}
 #flex,#sheet-wrap{position:absolute;left:0;top:0}
-#sheet{position:absolute;left:0;top:0;box-shadow:0 1px 2px rgba(0,0,0,.35),0 14px 36px rgba(0,0,0,.45),0 40px 90px rgba(0,0,0,.35);contain:layout}
+/* The sheet's shadow falls away from the light (set by the lighting). */
+#sheet{position:absolute;left:0;top:0;contain:layout;
+  box-shadow:calc(var(--shx,0px) * .1) calc(var(--shy,14px) * .1 + 1px) 2px rgba(0,0,0,.35),var(--shx,0px) var(--shy,14px) 36px rgba(0,0,0,.45),calc(var(--shx,0px) * 2.6) calc(var(--shy,14px) * 2.6) 90px rgba(0,0,0,.35)}
 #sheet.onion{box-shadow:0 1px 2px rgba(0,0,0,.25),0 18px 40px rgba(0,0,0,.3)}
 #ghost{position:absolute;left:0;top:0;opacity:.075;pointer-events:none;transform:translateX(1px)}
 .tiles-slot,.tiles{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -66,6 +68,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .page-end{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;pointer-events:none;
   font:500 var(--fs-s)/1 var(--sans);color:var(--ink);background:var(--glass);border:1px solid var(--glass-edge);padding:7px 12px;border-radius:var(--r-pill)}
 #lamp{position:fixed;left:0;top:0;z-index:2;pointer-events:none;mix-blend-mode:multiply;transform-origin:50% 58%}
+#machine{position:fixed;left:0;top:0;z-index:2;pointer-events:none;opacity:0}
 #props{position:fixed;left:0;top:0;z-index:2;pointer-events:none}
 #burn{position:fixed;left:0;top:0;z-index:3;pointer-events:none}
 #burn[hidden]{display:none}
@@ -1098,6 +1101,7 @@ body.kb-up .holder-foot{display:none}
     </div>
   </div>
 </div>
+<canvas id="machine" aria-hidden="true"></canvas>
 <canvas id="props" hidden aria-hidden="true"></canvas>
 <canvas id="loupe" hidden aria-hidden="true"></canvas>
 <canvas id="lamp" aria-hidden="true"></canvas>
